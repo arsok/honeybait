@@ -30,8 +30,8 @@ sdk_version="$(xcrun --sdk macosx --show-sdk-version)"
 if (( ${sdk_version%%.*} < 26 )); then echo "Found SDK $sdk_version; macOS SDK 26 or newer is required." >&2; exit 69; fi
 # Only --release (profile checks) and --notarize (result checks) use Python.
 python="/usr/bin/python3"
-app_id="${HP_BUNDLE_ID:-com.qbutton.honeybait}"
-team="${HP_TEAM_ID:-}"
+app_id="${HONEYBAIT_BUNDLE_ID:-com.qbutton.honeybait}"
+team="${HONEYBAIT_TEAM_ID:-}"
 mkdir -p dist
 stage="$(mktemp -d "$PWD/dist/.package.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
@@ -39,16 +39,16 @@ app="$stage/honeybait.app"
 adhoc=false
 sign=(--force --options runtime)
 if [[ "$mode" == native ]]; then
-  : "${HP_SIGN_IDENTITY:?Set a Developer ID Application signing identity}" "${HP_TEAM_ID:?Set your Apple Team ID}" "${HP_MONITOR_PROFILE:?Set the application Developer ID provisioning profile}"
-  [[ -r "$HP_MONITOR_PROFILE" ]] || { echo "Cannot read the application profile." >&2; exit 66; }
-  security cms -D -i "$HP_MONITOR_PROFILE" > "$stage/profile.plist"
-  identity="$HP_SIGN_IDENTITY"
+  : "${HONEYBAIT_SIGN_IDENTITY:?Set a Developer ID Application signing identity}" "${HONEYBAIT_TEAM_ID:?Set your Apple Team ID}" "${HONEYBAIT_MONITOR_PROFILE:?Set the application Developer ID provisioning profile}"
+  [[ -r "$HONEYBAIT_MONITOR_PROFILE" ]] || { echo "Cannot read the application profile." >&2; exit 66; }
+  security cms -D -i "$HONEYBAIT_MONITOR_PROFILE" > "$stage/profile.plist"
+  identity="$HONEYBAIT_SIGN_IDENTITY"
   sign+=(--timestamp --sign "$identity")
 else
-  # eslogger build: signs ad hoc unless HP_LOCAL_SIGN_IDENTITY names an identity.
-  identity="${HP_LOCAL_SIGN_IDENTITY:--}"
+  # eslogger build: signs ad hoc unless HONEYBAIT_LOCAL_SIGN_IDENTITY names an identity.
+  identity="${HONEYBAIT_LOCAL_SIGN_IDENTITY:--}"
   if [[ "$identity" == "-" ]]; then
-    [[ -z "$notary" ]] || { echo "--notarize needs a Developer ID identity in HP_LOCAL_SIGN_IDENTITY, or --release" >&2; exit 64; }
+    [[ -z "$notary" ]] || { echo "--notarize needs a Developer ID identity in HONEYBAIT_LOCAL_SIGN_IDENTITY, or --release" >&2; exit 64; }
     adhoc=true
   fi
   # Notarization requires a secure timestamp; local builds skip the network call.
@@ -63,14 +63,14 @@ bin="$("${build[@]}" --show-bin-path)"
 id_chars='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-'
 id_pattern="^[$id_chars]+([.][$id_chars]+)+\$"
 if [[ ! "$app_id" =~ $id_pattern ]]; then
-  echo "HP_BUNDLE_ID must be a reverse-DNS bundle identifier" >&2
+  echo "HONEYBAIT_BUNDLE_ID must be a reverse-DNS bundle identifier" >&2
   exit 64
 fi
 mach="$app_id.daemon"
 program="/Library/PrivilegedHelperTools/$mach/honeybait.app/Contents/MacOS/honeybait"
-# HPTeam is free text in eslogger builds, so escape it for XML.
+# HoneybaitTeam is free text in eslogger builds, so escape it for XML.
 if [[ -n "$(printf '%s' "$team" | LC_ALL=C tr -dc '\001-\010\013\014\016-\037')" ]]; then
-  echo "HP_TEAM_ID cannot contain control characters" >&2
+  echo "HONEYBAIT_TEAM_ID cannot contain control characters" >&2
   exit 64
 fi
 shopt -u patsub_replacement 2>/dev/null || true
@@ -112,17 +112,17 @@ $t<key>CFBundleShortVersionString</key>
 $t<string>0.1</string>
 $t<key>CFBundleVersion</key>
 $t<string>1</string>
-$t<key>HPAppID</key>
+$t<key>HoneybaitAppID</key>
 $t<string>$app_id</string>
-$t<key>HPBuild</key>
+$t<key>HoneybaitBuild</key>
 $t<string>$build_id</string>
-$t<key>HPLocalAdHoc</key>
+$t<key>HoneybaitLocalAdHoc</key>
 $t<$adhoc/>
-$t<key>HPMachService</key>
+$t<key>HoneybaitMachService</key>
 $t<string>$mach</string>
-$t<key>HPProvider</key>
+$t<key>HoneybaitProvider</key>
 $t<string>$mode</string>
-$t<key>HPTeam</key>
+$t<key>HoneybaitTeam</key>
 $t<string>$team_xml</string>
 $t<key>LSApplicationCategoryType</key>
 $t<string>public.app-category.utilities</string>
@@ -225,7 +225,7 @@ if ! cmp -s "$app/Contents/Resources/$mach.plist" <(job_plist); then
   exit 1
 fi
 if [[ "$mode" == native ]]; then
-  cp "$HP_MONITOR_PROFILE" "$app/Contents/embedded.provisionprofile"
+  cp "$HONEYBAIT_MONITOR_PROFILE" "$app/Contents/embedded.provisionprofile"
   codesign "${sign[@]}" --entitlements "$stage/Monitor.entitlements" "$app"
   codesign --verify --strict --verbose=2 "$app"
   codesign -d --entitlements - --xml "$app" > "$stage/actual.plist"

@@ -27,11 +27,11 @@ static int stage_name(const char *id, char out[64]) {
 static int dirfd_for(const char *path) {
     return open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 }
-static int inspect(int dir, const char *leaf, hp_identity *out) {
+static int inspect(int dir, const char *leaf, honeybait_identity *out) {
     struct stat st;
     if (fstatat(dir, leaf, &st, AT_SYMLINK_NOFOLLOW)) return errno;
     if (!S_ISREG(st.st_mode)) return S_ISLNK(st.st_mode) ? ELOOP : EINVAL;
-    *out = (hp_identity){.inode=st.st_ino, .owner=st.st_uid};
+    *out = (honeybait_identity){.inode=st.st_ino, .owner=st.st_uid};
 #ifdef __APPLE__
     out->seconds = st.st_birthtimespec.tv_sec;
     out->nanos = st.st_birthtimespec.tv_nsec;
@@ -44,10 +44,10 @@ static int inspect(int dir, const char *leaf, hp_identity *out) {
 #endif
     return 0;
 }
-int hp_same(hp_identity a, hp_identity b) {
+int honeybait_same(honeybait_identity a, honeybait_identity b) {
     return a.inode == b.inode && a.seconds == b.seconds && a.nanos == b.nanos && a.owner == b.owner;
 }
-int hp_identity_at(const char *directory, const char *name, hp_identity *out) {
+int honeybait_identity_at(const char *directory, const char *name, honeybait_identity *out) {
     if (!valid_leaf(name)) return EINVAL;
     int d = dirfd_for(directory);
     if (d < 0) return errno;
@@ -76,10 +76,10 @@ static int sync_directory(int fd) {
     if (fsync(fd) && errno != EINVAL && errno != ENOTSUP) return errno;
     return 0;
 }
-int hp_read_regular(const char *directory, const char *name, void *buffer, size_t capacity,
-                    size_t *length, uint32_t *mode, uint32_t *links, hp_identity *out) {
+int honeybait_read_regular(const char *directory, const char *name, void *buffer, size_t capacity,
+                           size_t *length, uint32_t *mode, uint32_t *links, honeybait_identity *out) {
     if (!valid_leaf(name) || !buffer || !length || !mode || !links || !out) return EINVAL;
-    *length = 0; *mode = 0; *links = 0; *out = (hp_identity){0};
+    *length = 0; *mode = 0; *links = 0; *out = (honeybait_identity){0};
     int dir = dirfd_for(directory);
     if (dir < 0) return errno;
     int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
@@ -89,7 +89,7 @@ int hp_read_regular(const char *directory, const char *name, void *buffer, size_
     if (!e && !S_ISREG(st.st_mode)) e = EINVAL;
     if (!e && (uint64_t)st.st_size > (uint64_t)capacity) e = EFBIG;
     if (!e) {
-        *out = (hp_identity){.inode=st.st_ino, .owner=st.st_uid};
+        *out = (honeybait_identity){.inode=st.st_ino, .owner=st.st_uid};
 #ifdef __APPLE__
         out->seconds = st.st_birthtimespec.tv_sec;
         out->nanos = st.st_birthtimespec.tv_nsec;
@@ -143,12 +143,12 @@ static int write_payload(int stage, const void *bytes, size_t length) {
     if (!e) e = sync_directory(stage);
     return e;
 }
-// The staged "payload" link keeps the inode until hp_finish runs after the DB commit.
-int hp_publish(const char *directory, const char *name, const char *token,
-               const void *bytes, size_t length, hp_identity *out) {
+// The staged "payload" link keeps the inode until honeybait_finish runs after the DB commit.
+int honeybait_publish(const char *directory, const char *name, const char *token,
+                      const void *bytes, size_t length, honeybait_identity *out) {
     char stage_name_buf[64];
     if (!out || !valid_leaf(name) || stage_name(token, stage_name_buf)) return EINVAL;
-    *out = (hp_identity){0};
+    *out = (honeybait_identity){0};
     int dir = dirfd_for(directory);
     if (dir < 0) return errno;
     int stage = workspace(dir, stage_name_buf, 1);
@@ -160,15 +160,15 @@ int hp_publish(const char *directory, const char *name, const char *token,
     if (!e && out->owner != geteuid()) e = EPERM;
     if (!e && linkat(stage, "payload", dir, name, 0)) {
         e = errno;
-        hp_identity existing;
-        if (e == EEXIST && !inspect(dir, name, &existing) && hp_same(existing, *out)) e = 0;
+        honeybait_identity existing;
+        if (e == EEXIST && !inspect(dir, name, &existing) && honeybait_same(existing, *out)) e = 0;
     }
     if (!e) e = sync_directory(dir);
     if (stage >= 0) close(stage);
     close(dir);
     return e;
 }
-int hp_finish(const char *directory, const char *token, hp_identity expected) {
+int honeybait_finish(const char *directory, const char *token, honeybait_identity expected) {
     char path[64];
     if (stage_name(token, path)) return EINVAL;
     int dir = dirfd_for(directory);
@@ -176,10 +176,10 @@ int hp_finish(const char *directory, const char *token, hp_identity expected) {
     int stage = workspace(dir, path, 0);
     int e = stage < 0 ? (errno == ENOENT ? 0 : errno) : 0;
     if (stage >= 0) {
-        hp_identity id;
+        honeybait_identity id;
         e = inspect(stage, "payload", &id);
         if (!e) {
-            if (!hp_same(id, expected)) e = ESTALE;
+            if (!honeybait_same(id, expected)) e = ESTALE;
             else if (unlinkat(stage, "payload", 0)) e = errno;
         } else if (e == ENOENT) e = 0;
         close(stage);
@@ -189,22 +189,22 @@ int hp_finish(const char *directory, const char *token, hp_identity expected) {
     return e;
 }
 // Unlinks only the expected file. Moves any other object back without overwriting, or leaves it held.
-int hp_remove(const char *directory, const char *name, const char *token, hp_identity expected) {
+int honeybait_remove(const char *directory, const char *name, const char *token, honeybait_identity expected) {
     char path[64];
     if (!valid_leaf(name) || stage_name(token, path)) return EINVAL;
     int dir = dirfd_for(directory);
     if (dir < 0) return errno;
     int stage = workspace(dir, path, 1);
     if (stage < 0) { int e = errno; close(dir); return e; }
-    hp_identity id;
+    honeybait_identity id;
     int e = inspect(stage, "held", &id);
     if (e == ENOENT) {
         e = inspect(dir, name, &id);
-        if (!e && !hp_same(id, expected)) e = ESTALE;
+        if (!e && !honeybait_same(id, expected)) e = ESTALE;
         if (!e && move_exclusive(dir, name, stage, "held")) e = errno;
         if (!e) e = inspect(stage, "held", &id);
     }
-    if (!e && hp_same(id, expected)) {
+    if (!e && honeybait_same(id, expected)) {
         if (unlinkat(stage, "held", 0)) e = errno;
     } else if (!e || e == ELOOP || e == EINVAL) {
         e = ESTALE;
@@ -217,8 +217,8 @@ int hp_remove(const char *directory, const char *name, const char *token, hp_ide
     return e;
 }
 // Never overwrites. Store journals the destination first, and a replay finishes the move or changes nothing.
-int hp_move(const char *directory, const char *name, const char *target_directory,
-            const char *destination, const char *token, hp_identity expected) {
+int honeybait_move(const char *directory, const char *name, const char *target_directory,
+                   const char *destination, const char *token, honeybait_identity expected) {
     char path[64];
     if (!valid_leaf(name) || !valid_leaf(destination) || stage_name(token, path) ||
         !strcmp(destination, path)) return EINVAL;
@@ -231,17 +231,17 @@ int hp_move(const char *directory, const char *name, const char *target_director
     if (fstat(dir, &from_stat) || fstat(dst, &to_stat)) { e = errno; goto done; }
     if (from_stat.st_dev != to_stat.st_dev) { e = EXDEV; goto done; }
     if (from_stat.st_ino == to_stat.st_ino && !strcmp(name, destination)) { e = EINVAL; goto done; }
-    hp_identity source, target, held;
+    honeybait_identity source, target, held;
     int a = inspect(dir, name, &source), b = inspect(dst, destination, &target);
-    int moved = !b && hp_same(target, expected) &&
-        (a == ENOENT || a == ELOOP || a == EINVAL || (!a && !hp_same(source, expected)));
+    int moved = !b && honeybait_same(target, expected) &&
+        (a == ENOENT || a == ELOOP || a == EINVAL || (!a && !honeybait_same(source, expected)));
     stage = workspace(dir, path, 0);
     if (stage < 0 && errno != ENOENT) { e = errno; goto done; }
     // A crash after the move and before the DB commit lands here.
     if (stage < 0 && moved) goto sync;
     if (stage < 0) {
-        if (a || !hp_same(source, expected) || b != ENOENT) {
-            e = a ? a : (!hp_same(source, expected) ? ESTALE : EEXIST);
+        if (a || !honeybait_same(source, expected) || b != ENOENT) {
+            e = a ? a : (!honeybait_same(source, expected) ? ESTALE : EEXIST);
             goto done;
         }
         stage = workspace(dir, path, 1);
@@ -250,21 +250,21 @@ int hp_move(const char *directory, const char *name, const char *target_director
     e = inspect(stage, "held", &held);
     if (e == ENOENT) {
         if (moved) e = 0;
-        else if (a || !hp_same(source, expected) || b != ENOENT)
-            e = a ? a : (!hp_same(source, expected) ? ESTALE : EEXIST);
+        else if (a || !honeybait_same(source, expected) || b != ENOENT)
+            e = a ? a : (!honeybait_same(source, expected) ? ESTALE : EEXIST);
         else if (move_exclusive(dir, name, stage, "held")) e = errno;
         else e = inspect(stage, "held", &held);
     }
     if (!e) {
         int h = inspect(stage, "held", &held);
         if (!h) {
-            if (!hp_same(held, expected)) e = ESTALE;
+            if (!honeybait_same(held, expected)) e = ESTALE;
             else if (move_exclusive(stage, "held", dst, destination)) e = errno;
             if (e) (void)move_exclusive(stage, "held", dir, name);
         } else if (h != ENOENT) e = h;
         if (!e) {
             e = inspect(dst, destination, &target);
-            if (!e && !hp_same(target, expected)) e = ESTALE;
+            if (!e && !honeybait_same(target, expected)) e = ESTALE;
         }
     } else if (e == ELOOP || e == EINVAL) {
         e = ESTALE;
@@ -282,7 +282,7 @@ done:
     return e;
 }
 // The user owns this folder, so reject a shared writable one instead of changing its mode.
-int hp_seed_directory(const char *path) {
+int honeybait_seed_directory(const char *path) {
     if (mkdir(path, 0700) && errno != EEXIST) return errno;
     int fd = dirfd_for(path);
     if (fd < 0) return errno;
@@ -293,7 +293,7 @@ int hp_seed_directory(const char *path) {
     close(fd);
     return e;
 }
-int hp_private_directory(const char *path) {
+int honeybait_private_directory(const char *path) {
     if (mkdir(path, 0700) && errno != EEXIST) return errno;
     int fd = dirfd_for(path);
     if (fd < 0) return errno;
@@ -305,14 +305,14 @@ int hp_private_directory(const char *path) {
     close(fd);
     return e;
 }
-int hp_lock(const char *path) {
+int honeybait_lock(const char *path) {
     int fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) return -1;
     if (flock(fd, LOCK_EX | LOCK_NB)) { int e=errno; close(fd); errno=e; return -1; }
     return fd;
 }
-int hp_reads(int flags) { return (flags & 1) != 0; } // Darwin FREAD, also set with FWRITE
-int hp_trustable(uint32_t flags, int platform, int has_team, const char *hash) {
+int honeybait_reads(int flags) { return (flags & 1) != 0; } // Darwin FREAD, also set with FWRITE
+int honeybait_trustable(uint32_t flags, int platform, int has_team, const char *hash) {
     if (!(flags & 0x1u) || (flags & 0x2u) || (!platform && !has_team) ||
         !hash || strlen(hash) != 40) return 0; // CS_VALID, CS_ADHOC
     int nonzero = 0;

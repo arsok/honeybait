@@ -6,7 +6,7 @@
 #include <unistd.h>
 
 // eslogger stays in launchd's process group, so launchd kills it when the daemon dies (AbandonProcessGroup is false).
-int hp_logger_spawn(int output, int errors, int32_t *pid) {
+int honeybait_logger_spawn(int output, int errors, int32_t *pid) {
     if (geteuid() != 0) return EPERM;
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attr;
@@ -27,7 +27,7 @@ int hp_logger_spawn(int output, int errors, int32_t *pid) {
     posix_spawn_file_actions_destroy(&actions);
     return result;
 }
-int hp_exit_status(int raw) {
+int honeybait_exit_status(int raw) {
     if (WIFEXITED(raw)) return WEXITSTATUS(raw);
     if (WIFSIGNALED(raw)) return 128 + WTERMSIG(raw);
     return raw;
