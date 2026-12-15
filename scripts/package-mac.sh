@@ -50,7 +50,6 @@ else
   if [[ "$identity" == "-" ]]; then
     [[ -z "$notary" ]] || { echo "--notarize needs a Developer ID identity in HP_LOCAL_SIGN_IDENTITY, or --release" >&2; exit 64; }
     adhoc=true
-    echo "Ad-hoc GitHub build; no Apple account required." >&2
   fi
   # Notarization requires a secure timestamp; local builds skip the network call.
   if [[ -n "$notary" ]]; then sign+=(--timestamp --sign "$identity")

@@ -1,10 +1,10 @@
 <div align="center">
-  <img src="docs/Icon.png" width="128" height="128" alt="honeybait icon">
+  <a href="#"><img src="docs/Icon.png" width="128" height="128" alt="honeybait icon"></a>
   <h1>honeybait</h1>
   <p>Leaves fake secret files around.<br>If some process opens one, you'll know.</p>
 </div>
 
-![honeybait screenshot](docs/Screenshot.png)
+<a href="#"><img src="docs/Screenshot.png" alt="honeybait screenshot"></a>
 
 **honeybait** is a Mac app that alerts you if someone touches your secrets.
 
@@ -43,16 +43,16 @@ honeybait needs macOS 26 or later.
 5. Allow notifications, then click **Test Alert** to see one.
 
 > [!TIP]
-> honeybait monitors only while it's running, so it asks before you quit. Turn on **Launch at Login** in its menu bar menu to ensure continuous monitoring.
+> honeybait monitors only while it's running. Turn on **Launch at Login** in the menu bar for continuous monitoring.
 
 ### Permissions
 
 honeybait asks for a few things during setup, each for one reason:
 
-* **Background Service** monitors your honeypots. It runs Apple's [`eslogger`](https://keith.github.io/xcode-man-pages/eslogger.1.html), which needs administrator rights, so macOS asks for your password to install it. After an update, it asks once more.
+* **Background Service** monitors your honeypots. It runs Apple's [`eslogger`](https://keith.github.io/xcode-man-pages/eslogger.1.html), which needs administrator rights.
 * **Full Disk Access** lets honeybait see which process opened a honeypot.
 * **Notifications** are optional. They let alerts reach you while the window is closed.
-* **Launch at Login** is optional and off at first. It starts honeybait with only its menu bar icon.
+* **Launch at Login** is optional and off at first.
 
 Nothing leaves your Mac. honeybait has no account and no analytics, and it never connects to the internet.
 
