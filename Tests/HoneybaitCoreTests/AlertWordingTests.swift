@@ -2,7 +2,7 @@ import XCTest
 @testable import HoneybaitCore
 
 final class AlertWordingTests: XCTestCase {
-    private func event(_ category: Category, origin: Origin) -> Activity {
+    private func event(_ category: HoneybaitCore.Category, origin: Origin) -> Activity {
         Activity(id: "e", fileID: "f", path: "/Users/a/secrets/aws-credentials.txt",
                  openedPath: "/Users/a/secrets/aws-credentials.txt", origin: origin,
                  first: .now, time: .now, count: 1, category: category)
@@ -55,8 +55,8 @@ final class AlertWordingTests: XCTestCase {
 
     func testOnlyUnexpectedAccessAndTamperAlert() {
         // Given
-        let alerting: [Category] = [.unexpected, .removed, .replaced]
-        let quiet: [Category] = [.trusted, .background]
+        let alerting: [HoneybaitCore.Category] = [.unexpected, .removed, .replaced]
+        let quiet: [HoneybaitCore.Category] = [.trusted, .background]
         // When
         let alerts = alerting.map(\.alerts), silences = quiet.map(\.alerts)
         let removedName = Category.removed.displayName, unexpectedName = Category.unexpected.displayName
