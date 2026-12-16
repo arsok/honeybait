@@ -61,8 +61,16 @@ final class Database {
     /// One prepared statement per SQL text, reset after each use.
     private var statements: [String: OpaquePointer] = [:]
     init(_ path: String) throws {
+        // SQLITE_OPEN_NOFOLLOW refuses a link anywhere in the path, and macOS reaches /var
+        // through one. Resolve the folder path first; the database file itself must not be a link.
+        let url = URL(fileURLWithPath: path)
+        guard let resolvedFolderPath = realpath(url.deletingLastPathComponent().path, nil) else {
+            throw Issue("honeybait couldn't open its data: \(String(cString: strerror(errno))).")
+        }
+        defer { free(resolvedFolderPath) }
+        let file = String(cString: resolvedFolderPath) + "/" + url.lastPathComponent
         var db: OpaquePointer?
-        let result = sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW, nil)
+        let result = sqlite3_open_v2(file, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW, nil)
         guard result == SQLITE_OK, let db else {
             let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "SQLite unavailable"
             if let db { sqlite3_close(db) }
