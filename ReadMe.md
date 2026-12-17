@@ -6,11 +6,13 @@
   <p>Leaves fake secret files around.<br>If some process opens one, you'll know.</p>
 </div>
 
-<a href="#">
-  <img src="docs/Screenshot.png" alt="honeybait screenshot">
-</a>
+<p>
+  <a href="#">
+    <img src="docs/Screenshot.png" alt="honeybait screenshot">
+  </a>
+</p>
 
-**honeybait** is a Mac app that alerts you if someone touches your secrets.
+<p><strong>honeybait</strong> is a Mac app that alerts you if someone touches your secrets.</p>
 
 Supply-chain attacks and info-stealers go after SSH keys, crypto wallets and saved browser passwords.
 
@@ -27,18 +29,12 @@ Nothing you use should ever open them. If a process does, you get an alert and s
 
 ## Get it
 
-[![Download for macOS 26](https://img.shields.io/badge/Download-for_macOS_26-0B8187?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/arsok/honeybait/releases/latest)
-
-honeybait needs macOS 26 or later.
-
-## Run it
-
 ### Quick install (recommended)
 
 Open Terminal and run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/arsok/honeybait/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/arsok/honeybait/master/scripts/install.sh | bash
 ```
 
 Downloads and installs the latest release into Applications.
@@ -63,7 +59,7 @@ cd honeybait
 bash scripts/build-and-install.sh
 ```
 
-This builds and installs Honeybait locally.
+Builds and installs Honeybait locally.
 
 </details>
 
