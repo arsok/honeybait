@@ -1,4 +1,6 @@
 #!/bin/bash
+# Builds honeybait.
+
 set -euo pipefail
 script="$(cd "$(dirname "$0")" >/dev/null && pwd)/$(basename "$0")"
 cd "$(dirname "$0")/.."

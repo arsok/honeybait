@@ -1,56 +1,105 @@
-#!/bin/bash
-# Builds honeybait from this checkout and installs it in Applications.
-# Run: bash scripts/install.sh
-set -euo pipefail
-cd "$(dirname "$0")/.."
-me="scripts/$(basename "$0")"
+#!/bin/sh
+# Does a fresh remote install into /Applications or a clean replacement of the old version.
+# curl -fsSL https://raw.githubusercontent.com/arsok/honeybait/main/install.sh | sh
 
-finish() {
-  if (( $? != 0 )); then printf '\nhoneybait was not installed.\n' >&2; fi
+set -eu
+
+NAME=honeybait
+URL="https://github.com/arsok/honeybait/releases/latest/download/$NAME.dmg"
+APP="/Applications/$NAME.app"
+
+if [ -t 1 ]; then
+    BOLD=$(printf '\033[1m') GREEN=$(printf '\033[32m')
+    RED=$(printf '\033[31m') RESET=$(printf '\033[0m')
+else
+    BOLD='' GREEN='' RED='' RESET=''
+fi
+
+step() { printf '%s==>%s %s\n' "$BOLD" "$RESET" "$*"; }
+ok() { printf '%s ✓ %s %s\n' "$GREEN" "$RESET" "$*"; }
+die() { printf '%s ✗ %s %s\n' "$RED" "$RESET" "$*" >&2; exit 1; }
+
+version() {
+    /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
+        "$1/Contents/Info.plist" 2>/dev/null || echo '?'
 }
-trap finish EXIT
-fail() { printf '\n%s\n' "$*" >&2; exit 1; }
 
-[[ "$(uname -s)" == Darwin ]] || fail "honeybait runs on macOS only."
-os="$(sw_vers -productVersion)"
-(( ${os%%.*} >= 26 )) || fail "honeybait needs macOS 26 or later. This Mac runs macOS $os."
-[[ -f Package.swift && -f scripts/package-mac.sh ]] || fail "Keep $me in the scripts folder of the honeybait download, next to package-mac.sh."
-
-if ! xcode-select -p >/dev/null 2>&1; then
-  xcode-select --install >/dev/null 2>&1 || true
-  fail "Building honeybait needs Apple's Command Line Tools. Install them in the window that just opened (or install Xcode from the App Store), then run bash $me again."
-fi
-if ! sdk_version="$(xcrun --sdk macosx --show-sdk-version)"; then
-  fail "Apple's developer tools aren't ready (see the message above). If you use Xcode, open it once to finish its setup, then run bash $me again."
-fi
-(( ${sdk_version%%.*} >= 26 )) || fail "Building honeybait needs Xcode 26 or the Command Line Tools for Xcode 26 (found SDK $sdk_version). Update them, then run bash $me again."
-
-quit_first() {
-  if /usr/bin/pgrep -u "$(id -u)" -x honeybait >/dev/null; then
-    fail "Quit honeybait (Command-Q), then run bash $me again."
-  fi
+cleanup() {
+    status=$?
+    set +e # best effort: one failed step must not skip the rest
+    # Put the old app back if the swap did not finish.
+    if [ -e "$backup" ] && [ ! -e "$APP" ]; then
+        $sudo mv "$backup" "$APP" ||
+            printf 'Warning: the old app is still at %s\n' "$backup" >&2
+    fi
+    if [ -e "$staged" ]; then $sudo rm -rf "$staged"; fi
+    if [ -n "$detach" ]; then $detach "$tmp/mnt" >/dev/null 2>&1; fi
+    rm -rf "$tmp"
+    exit "$status"
 }
-quit_first
-apps=/Applications
-if [[ ! -w "$apps" ]]; then
-  apps="$HOME/Applications"
-  mkdir -p "$apps"
-fi
 
-printf 'Building honeybait. The first build takes a few minutes.\n'
-/bin/bash scripts/package-mac.sh || fail "The build failed. The messages above say why."
+# Everything runs from main, so a half-downloaded script does nothing.
+main() {
+    [ "$(uname -s)" = Darwin ] || die "This installer is for macOS only"
 
-# Copy next to the old app first, so a failed copy leaves it in place.
-quit_first
-app="$apps/honeybait.app"
-staged="$apps/.honeybait.app.installing"
-rm -rf "$staged"
-ditto dist/honeybait.app "$staged"
-codesign --verify --deep --strict "$staged" || fail "The copied app's signature is not valid."
-rm -rf "$app" || fail "Cannot replace $app. Move it to the Trash, then run bash $me again."
-mv "$staged" "$app"
-rm -rf dist/honeybait.app
+    sudo=''
+    detach=''
+    macos=$(sw_vers -productVersion)
+    staged="/Applications/.$NAME-new.$$"
+    backup="/Applications/.$NAME-old.$$"
+    tmp=$(mktemp -d)
+    trap cleanup EXIT
+    trap 'exit 130' INT TERM HUP
 
-printf '\nInstalled %s.\n' "$app"
-printf 'In honeybait, choose Enable Background Service, then allow honeybait in Full Disk Access.\n'
-open "$app"
+    step "Downloading $NAME"
+    curl -fL --retry 2 --progress-bar -o "$tmp/$NAME.dmg" "$URL" ||
+        die "Download failed: $URL"
+
+    step "Opening the disk image"
+    mkdir "$tmp/mnt"
+    # macOS 27 deprecates hdiutil attach/detach in favor of diskutil.
+    if [ "${macos%%.*}" -ge 27 ]; then
+        diskutil image attach --mountOptions nobrowse --readOnly \
+            --mountPoint "$tmp/mnt" "$tmp/$NAME.dmg" >/dev/null
+        detach='diskutil eject'
+    else
+        hdiutil attach "$tmp/$NAME.dmg" -nobrowse -readonly \
+            -mountpoint "$tmp/mnt" >/dev/null
+        detach='hdiutil detach'
+    fi
+    [ -f "$tmp/mnt/$NAME.app/Contents/Info.plist" ] ||
+        die "No complete $NAME.app in the disk image"
+
+    # Ask for a password only if this user cannot replace the app.
+    if [ ! -w /Applications ] || { [ -e "$APP" ] && [ ! -w "$APP" ]; }; then
+        sudo=sudo
+        step "Administrator password required"
+        sudo -v
+    fi
+
+    old=''
+    if [ -e "$APP" ]; then old=$(version "$APP"); fi
+
+    step "Copying to /Applications"
+    $sudo ditto "$tmp/mnt/$NAME.app" "$staged"
+
+    # Swap whole bundles: no stale files, and a failure keeps the old app.
+    if [ -e "$APP" ]; then $sudo mv "$APP" "$backup"; fi
+    $sudo mv "$staged" "$APP"
+    $sudo rm -rf "$backup" ||
+        printf 'Warning: the old copy is still at %s\n' "$backup" >&2
+
+    new=$(version "$APP")
+    if [ -n "$old" ]; then
+        ok "$NAME updated: $old -> $new"
+    else
+        ok "$NAME $new installed"
+    fi
+
+    # Never kill the app: it may hold unsaved state.
+    if pgrep -f "^$APP/Contents/" >/dev/null 2>&1; then
+        step "Old processes still run: reopen $NAME, or log out and back in"
+    fi
+}
+
+main
