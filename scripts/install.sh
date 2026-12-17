@@ -89,16 +89,19 @@ main() {
     $sudo rm -rf "$backup" ||
         printf 'Warning: the old copy is still at %s\n' "$backup" >&2
 
-    new=$(version "$APP")
-    if [ -n "$old" ]; then
-        ok "$NAME updated: $old -> $new"
-    else
-        ok "$NAME $new installed"
-    fi
-
     # Never kill the app: it may hold unsaved state.
     if pgrep -f "^$APP/Contents/" >/dev/null 2>&1; then
         step "Old processes still run: reopen $NAME, or log out and back in"
+    fi
+
+    step "Launching $NAME"
+    open "$APP"
+
+    new=$(version "$APP")
+    if [ -n "$old" ]; then
+        ok "$NAME updated [$old -> $new] and launched"
+    else
+        ok "$NAME $new installed and launched"
     fi
 }
 
