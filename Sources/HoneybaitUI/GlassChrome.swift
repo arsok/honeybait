@@ -5,8 +5,6 @@ enum HoneyAppearance {
     static let surface = Color(.sRGB, red: 24 / 255, green: 45 / 255, blue: 48 / 255, opacity: 1)
     /// Matches the AccentColor asset's dark value (#0B8187), which native selection uses.
     static let accent = Color(.sRGB, red: 11 / 255, green: 129 / 255, blue: 135 / 255, opacity: 1)
-    /// Lighter than accent, which reads at about 3:1 on the dark window; this teal keeps text above 4.5:1.
-    static let linkInk = Color(.sRGB, red: 65 / 255, green: 198 / 255, blue: 206 / 255, opacity: 1)
     static let secondaryInk = Color.secondary
     /// Low, so the desktop shows through. The dark material keeps the text contrast.
     static let tintOpacity = 0.08

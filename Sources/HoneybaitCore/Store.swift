@@ -34,7 +34,7 @@ public actor Store {
             guard status == 0 else { throw Issue("Cannot secure \(folder.path): \(String(cString: strerror(status))).") }
         }
         let fd = honeybait_lock(root.appendingPathComponent("store.lock").path)
-        guard fd >= 0 else { throw Issue("honeybait couldn’t open its data. Another copy may be running: \(String(cString: strerror(errno))).") }
+        guard fd >= 0 else { throw Issue("honeybait couldn't open its data. Another copy may be running: \(String(cString: strerror(errno))).") }
         do {
             db = try Database(root.appendingPathComponent("honeybait.sqlite").path)
             try db.exec(SQL.schema)
@@ -421,14 +421,14 @@ public actor Store {
     public func deleteHoneypot(_ id: String) throws {
         let file = try pot(fileRow(id))
         guard try renameDestination(id) == nil else {
-            throw Issue("honeybait didn’t finish renaming this honeypot. Quit and reopen honeybait, then try again.")
+            throw Issue("honeybait didn't finish renaming this honeypot. Quit and reopen honeybait, then try again.")
         }
         if [.missing, .replaced].contains(file.state) {
             try discard(id, entryOnly: true)
             return
         }
         guard [.watching, .paused].contains(file.state) else {
-            throw Issue("The honeypot’s file isn’t where honeybait put it, so honeybait left it alone.")
+            throw Issue("The honeypot's file isn't where honeybait put it, so honeybait left it alone.")
         }
         if !file.paused { try setWatching(id, active: false) }
         try discard(id, entryOnly: false)
@@ -468,7 +468,7 @@ public actor Store {
         let status = honeybait_remove(dir, url.lastPathComponent, id, expected.raw)
         if [ESTALE, ELOOP, EINVAL].contains(status) {
             try db.rows("UPDATE files SET phase='ready',paused=1 WHERE id=?", [.text(id)])
-            throw Issue("The file changed, so honeybait didn’t delete it. If honeybait couldn’t put it back, look in \(dir)/.honeybait-\(id)/held.")
+            throw Issue("The file changed, so honeybait didn't delete it. If honeybait couldn't put it back, look in \(dir)/.honeybait-\(id)/held.")
         }
         guard status == 0 || status == ENOENT else { throw fileError(status, url.path) }
         try forget(id)
@@ -488,7 +488,7 @@ public actor Store {
     public func trust(event id: String) throws {
         guard let row = try db.rows("SELECT \(SQL.eventColumns) FROM events WHERE id=?", [.text(id)]).first else { throw Issue("This event is no longer in Activity.") }
         let source = try activity(row).origin
-        guard let key = source.ruleKey else { throw Issue("macOS didn’t report this process’s path, so honeybait can’t trust it.") }
+        guard let key = source.ruleKey else { throw Issue("macOS didn't report this process's path, so honeybait can't trust it.") }
         try db.rows("INSERT OR REPLACE INTO trust VALUES(?,?)", [.text(key), .text(try packed(source))])
     }
     public func revoke(_ key: String) throws { try db.rows("DELETE FROM trust WHERE key=?", [.text(key)]) }

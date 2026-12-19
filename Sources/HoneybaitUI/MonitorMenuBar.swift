@@ -75,6 +75,10 @@ enum MenuBarGlyphImage {
         login.action = #selector(toggleLogin)
         login.target = self
         menu.addItem(login)
+        let updates = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        updates.target = self
+        updates.image = MenuItemIcon.make("arrow.clockwise")
+        menu.addItem(updates)
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit honeybait", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = nil
@@ -136,6 +140,8 @@ enum MenuBarGlyphImage {
         if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
         updateLogin()
     }
+
+    @objc private func checkForUpdates() { AppUpdater.shared.checkNow() }
 }
 
 /// Draws each symbol into one fixed-size template image, so icons line up and macOS keeps showing them.
@@ -193,6 +199,20 @@ enum MenuItemIcon {
 @MainActor enum CenteredAlert {
     /// `adjust` runs after layout and before the alert shows.
     static func run(_ alert: NSAlert, adjust: (NSAlert) -> Void = { _ in }) -> NSApplication.ModalResponse {
+        let panel = place(alert, adjust: adjust)
+        panel.level = .modalPanel
+        panel.orderFront(nil)
+        let response = NSApp.runModal(for: panel)
+        panel.orderOut(nil)
+        return response
+    }
+
+    /// Shows an alert that stays until the caller orders it out.
+    static func show(_ alert: NSAlert) {
+        place(alert, adjust: { _ in }).makeKeyAndOrderFront(nil)
+    }
+
+    private static func place(_ alert: NSAlert, adjust: (NSAlert) -> Void) -> NSWindow {
         // runModal(for:) centres a hidden window high on the screen, so order the alert in at its place first.
         alert.layout()
         adjust(alert)
@@ -204,11 +224,7 @@ enum MenuItemIcon {
         if let area = host?.frame ?? screen {
             panel.setFrameOrigin(centered(panel.frame.size, in: area, within: screen))
         }
-        panel.level = .modalPanel
-        panel.orderFront(nil)
-        let response = NSApp.runModal(for: panel)
-        panel.orderOut(nil)
-        return response
+        return panel
     }
 
     private static func centered(_ size: CGSize, in area: CGRect, within screen: CGRect?) -> CGPoint {

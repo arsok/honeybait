@@ -123,6 +123,7 @@ enum SectionName: String, CaseIterable, Identifiable {
     }
     private var returningFromAccessSettings = false
     private var systemSettingsVisited = false
+    private var settingsVisit: Date?, sessionStart = Date.distantPast
     private var ticks = 0, lastAttempt = Date.distantPast
     private var acknowledgement: UUID?, pendingShow: String?
     var raiseWindow: (() -> Void)?
@@ -373,15 +374,19 @@ enum SectionName: String, CaseIterable, Identifiable {
     }
     func visitedSystemSettings() {
         systemSettingsVisited = true
+        if settingsVisit == nil { settingsVisit = .now }
         // Keep the workspace hidden while the user makes the first grant.
         if !hasVerifiedSetup { awaitingAccessReturn = true }
     }
     func active() {
         let accessRefresh = returningFromAccessSettings
-        let revalidate = AccessReturnPolicy.revalidate(awaitingReturn: awaitingAccessReturn,
+        // A session that started during the visit already proves the new access, so the return needs no second check.
+        let proven = settingsVisit.map { sessionStart > $0 && setupVerified } ?? false
+        let revalidate = !proven && AccessReturnPolicy.revalidate(awaitingReturn: awaitingAccessReturn,
             visitedSettings: systemSettingsVisited, previouslyVerified: hasVerifiedSetup)
         returningFromAccessSettings = false
         systemSettingsVisited = false
+        settingsVisit = nil
         // After a System Settings change a live subscription proves nothing about access, so require a fresh provider.
         if revalidate {
             resetSetupPresentation()
@@ -408,13 +413,37 @@ enum SectionName: String, CaseIterable, Identifiable {
     }
     func openAccessSettings() {
         returningFromAccessSettings = true
+        if settingsVisit == nil { settingsVisit = .now }
         if !hasVerifiedSetup { awaitingAccessReturn = true }
         // The root instance of this same signed app runs the session that needs the grant.
         if !settings("com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles",
                      title: "Privacy & Security → Full Disk Access") {
             returningFromAccessSettings = false
             awaitingAccessReturn = false
+            settingsVisit = nil
         }
+    }
+    private func monitorRequest(acknowledgement: UUID?, successor: String? = nil) -> Request {
+        Request(build: config.build, revision: revision, keys: Array(keys), paused: data.paused, acknowledgement: acknowledgement,
+                probe: config.experimental && !data.paused ? probe?.key : nil, successor: successor)
+    }
+    /// Passes the background service to the updated app, so the service keeps running with its Full Disk Access.
+    func handOff(to successor: String, build: String) async {
+        guard background == .granted else { return }
+        guard await driver.handOff(monitorRequest(acknowledgement: nil, successor: successor)) else {
+            log.notice("The background service stays with this build; the updated app asks to enable it again.")
+            return
+        }
+        if UserDefaults.standard.string(forKey: AppModel.workspaceBuildKey) == config.build {
+            UserDefaults.standard.set(build, forKey: AppModel.workspaceBuildKey)
+        }
+    }
+    /// Ends a System Settings visit early: a session that started during the visit already proves the new access.
+    private func finishSettingsVisit() {
+        returningFromAccessSettings = false
+        systemSettingsVisited = false
+        settingsVisit = nil
+        if awaitingAccessReturn { awaitingAccessReturn = false }
     }
     func sync(retry: Bool = false,
               foregroundRefresh: Bool = false, accessRefresh: Bool = false) async {
@@ -429,7 +458,7 @@ enum SectionName: String, CaseIterable, Identifiable {
             verified: setupVerified, accessGranted: fda == .granted, accessRefresh: accessRefresh,
             awaitingProbe: awaitingProbe, failed: failed, foregroundRefresh: foregroundRefresh,
             cooldownElapsed: Date.now.timeIntervalSince(lastReconnect) >= 2)
-        if retry || reconnect { lastReconnect = .now; awaitingProbe = false; providerLosses = 0 }
+        if retry || reconnect { lastReconnect = .now; sessionStart = .now; awaitingProbe = false; providerLosses = 0 }
         defer {
             if let next = polls.finish() {
                 Task { await self.sync(retry: next.retry, foregroundRefresh: next.foregroundRefresh,
@@ -438,8 +467,7 @@ enum SectionName: String, CaseIterable, Identifiable {
         }
         let generation = revision
         let registrationAtRequest = registrationEpoch
-        let request = Request(build: config.build, revision: generation, keys: Array(keys), paused: data.paused,
-                              acknowledgement: acknowledgement, probe: config.experimental && !data.paused ? probe?.key : nil)
+        let request = monitorRequest(acknowledgement: acknowledgement)
         lastAttempt = .now
         let update = await driver.poll(request, retry: retry, reconnect: reconnect)
         // The helper accepts only this client's read-open of the app's lock file, after it installs the watch set.
@@ -558,6 +586,8 @@ enum SectionName: String, CaseIterable, Identifiable {
                         if confirmedKeys != acknowledged { confirmedKeys = acknowledged }
                         hasVerifiedSetup = true
                         rememberWorkspace()
+                        if let visit = settingsVisit, sessionStart > visit,
+                           Date.now.timeIntervalSince(visit) >= AccessReturnPolicy.backgroundFinishDelay { finishSettingsVisit() }
                         if phase != nextPhase { phase = nextPhase }
                         if note != nextNote { note = nextNote }
                         if initialCheck { initialCheck = false }

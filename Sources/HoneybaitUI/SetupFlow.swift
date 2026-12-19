@@ -142,9 +142,11 @@ enum AccessReturnPolicy {
     static func revalidate(awaitingReturn: Bool, visitedSettings: Bool, previouslyVerified: Bool) -> Bool {
         awaitingReturn || (visitedSettings && previouslyVerified)
     }
+    /// Keeps a quick return on the visible hand-off: a grant finishes setup in the background only after this many seconds away.
+    static let backgroundFinishDelay: Double = 10
 }
 
-/// A new build opens on setup, because it must enable its background service again.
+/// Opens a new build on setup, unless the build before it handed the background service over.
 enum LaunchWorkspace {
     static func opens(remembered: String?, build: String, valid: Bool) -> Bool {
         valid && remembered == build

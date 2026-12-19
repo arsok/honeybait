@@ -48,9 +48,9 @@ final class AlertWordingTests: XCTestCase {
         XCTAssertEqual(replacedNotification, "A process replaced a honeypot with another file. Open Activity for details.")
         XCTAssertEqual(removedProcess, "Unknown")
         XCTAssertEqual(replacedProcess, "Unknown")
-        XCTAssertEqual(placedAgainNote, "honeybait can’t tell which process did this. It placed the honeypot again.")
-        XCTAssertEqual(removedNote, "honeybait can’t tell which process did this.")
-        XCTAssertEqual(replacedNote, "honeybait can’t tell which process did this. It left the new file alone.")
+        XCTAssertEqual(placedAgainNote, "honeybait can't tell which process did this. It placed the honeypot again.")
+        XCTAssertEqual(removedNote, "honeybait can't tell which process did this.")
+        XCTAssertEqual(replacedNote, "honeybait can't tell which process did this. It left the new file alone.")
     }
 
     func testOnlyUnexpectedAccessAndTamperAlert() {

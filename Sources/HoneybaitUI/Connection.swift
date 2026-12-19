@@ -51,12 +51,18 @@ actor Connection {
         let bytes: Data = try await withCheckedThrowingContinuation { continuation in
             let pending = Pending(continuation)
             let proxy = c.remoteObjectProxyWithErrorHandler { pending.finish(.failure($0)) }
-            guard let monitor = proxy as? MonitorChannel else { pending.finish(.failure(Issue("honeybait couldn’t reach the background service."))); return }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 5) { pending.finish(.failure(Issue("The background service didn’t reply. Try again."))) }
+            guard let monitor = proxy as? MonitorChannel else { pending.finish(.failure(Issue("honeybait couldn't reach the background service."))); return }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 5) { pending.finish(.failure(Issue("The background service didn't reply. Try again."))) }
             monitor.exchange(data) { pending.finish(.success($0)) }
         }
         guard bytes.count <= 1048576 else { throw Issue("The background service sent a reply that was too large. Try again.") }
         return try JSONDecoder().decode(Reply.self, from: bytes)
+    }
+    /// Returns true once the background service pins the request's successor.
+    func handOff(_ request: Request) async -> Bool {
+        guard let successor = request.successor, await registration.status(mach: config.mach) == .granted,
+              let reply = try? await send(request) else { return false }
+        return reply.version == Request.protocolVersion && reply.successor == successor
     }
     func poll(_ request: Request, retry: Bool, reconnect: Bool = false) async -> ServiceUpdate {
         if retry || reconnect { disconnect() }
@@ -71,7 +77,7 @@ actor Connection {
         // On a failed connection keep the registration: reconnect and report the result.
         do {
             let reply = try await send(request)
-            guard reply.build == config.build && reply.version == Request.protocolVersion else {
+            guard reply.version == Request.protocolVersion else {
                 throw Issue("The background service is from another build. Enable it again on the Setup tab.")
             }
             guard reply.revision == request.revision else { throw Issue("The background service is out of step with honeybait. Try again.") }

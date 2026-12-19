@@ -433,7 +433,7 @@ struct ActivityInspector: View {
         return NSColor.labelColor
     }
     private func trustMessage(_ origin: Origin) -> String {
-        "You won’t get alerts when \(origin.name) opens a honeypot."
+        "You won't get alerts when \(origin.name) opens a honeypot."
     }
 
     private func isTrusted(_ key: String) -> Bool {

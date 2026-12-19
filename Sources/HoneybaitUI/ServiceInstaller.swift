@@ -27,7 +27,7 @@ enum ServiceInstaller {
         guard task.terminationStatus == 0 else {
             let detail = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             if detail.contains("(-128)") { throw AuthorizationCancelled() }
-            throw Issue("honeybait couldn’t install the background service: " + String(detail.suffix(500)))
+            throw Issue("honeybait couldn't install the background service: " + String(detail.suffix(500)))
         }
     }
 

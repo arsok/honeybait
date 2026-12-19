@@ -4,6 +4,7 @@
 set -euo pipefail
 script="$(cd "$(dirname "$0")" >/dev/null && pwd)/$(basename "$0")"
 cd "$(dirname "$0")/.."
+version="$(sed -n 's/^APP_VERSION *= *//p' Packaging/Version.xcconfig)"
 mode=experimental
 launch=0
 dmg=0
@@ -22,7 +23,7 @@ if [[ "$(uname -s)" != Darwin ]]; then echo "Building honeybait.app requires mac
 # The UID filter skips the root daemon; it runs the administrator-installed copy.
 require_gui_quit() {
   if /usr/bin/pgrep -u "$(id -u)" -x honeybait >/dev/null; then
-    echo "Quit the running honeybait app (Command-Q), then run the build again." >&2
+    echo "Quit the running honeybait app, then run the build again." >&2
     exit 75
   fi
 }
@@ -111,9 +112,9 @@ $t<string>honeybait</string>
 $t<key>CFBundlePackageType</key>
 $t<string>APPL</string>
 $t<key>CFBundleShortVersionString</key>
-$t<string>0.1</string>
+$t<string>$version</string>
 $t<key>CFBundleVersion</key>
-$t<string>1</string>
+$t<string>$version</string>
 $t<key>HoneybaitAppID</key>
 $t<string>$app_id</string>
 $t<key>HoneybaitBuild</key>
@@ -281,6 +282,6 @@ if (( dmg )); then
     spctl --assess --type open --context context:primary-signature --verbose=2 "$stage/honeybait.dmg"
   fi
   mv -f "$stage/honeybait.dmg" dist/honeybait.dmg
-  echo "dist/honeybait.dmg ($(uname -m))"
+  echo "dist/honeybait.dmg ($(uname -m)), release tag v$version"
 fi
 if (( launch )); then open dist/honeybait.app; fi

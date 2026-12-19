@@ -58,7 +58,7 @@ private final class Session: NSObject, MonitorChannel, @unchecked Sendable {
             }
             self.lastPoll = .now()
             let cfg = self.configuration
-            if q.version != Request.protocolVersion || q.build != cfg.build {
+            if q.version != Request.protocolVersion {
                 self.stopSources()
                 let r = Reply(build: cfg.build, revision: q.revision, phase: .unavailable, fda: .unknown,
                               note: "A different helper build is registered.", lost: 0, events: [])
@@ -79,12 +79,15 @@ private final class Session: NSObject, MonitorChannel, @unchecked Sendable {
                 }
                 self.revision = q.revision
             }
+            var pinned: String?
+            if let successor = q.successor, (try? cfg.pinClient(successor)) != nil { pinned = successor }
             var response = self.inbox.drain(build: cfg.build, revision: q.revision, externalLost: self.native?.losses ?? 0, ack: q.acknowledgement)
             if response.phase == .connecting && self.started + .seconds(10) < .now() {
                 self.logger?.stop()
                 self.inbox.state(.unavailable, .unknown, "No supported open event arrived within 10 seconds. Monitoring is unverified.")
                 response = self.inbox.drain(build: cfg.build, revision: q.revision, externalLost: 0, ack: q.acknowledgement)
             }
+            response.successor = pinned
             result.call((try? JSONEncoder().encode(response)) ?? Data())
         }
     }
@@ -119,9 +122,8 @@ public enum MonitorDaemon {
         guard geteuid() == 0, gate.config.valid, Bundle.main.bundleIdentifier == gate.config.appID,
               Bundle.main.bundleURL.standardizedFileURL.path == gate.config.installedApp.standardizedFileURL.path,
               Configuration.trustedPath(gate.config.installedApp, directory: true),
-              let pin = try? gate.config.installedClientHash(),
-              (try? Configuration.hash()) == pin else { exit(78) }
-        Logger(subsystem: "com.qbutton.honeybait", category: "Daemon").notice("Monitor daemon started, identity \(gate.config.appID, privacy: .public), build \(gate.config.build, privacy: .public), CDHash \(pin, privacy: .public), PID \(getpid()).")
+              let pin = try? gate.config.installedClientHash() else { exit(78) }
+        Logger(subsystem: "com.qbutton.honeybait", category: "Daemon").notice("Monitor daemon started, identity \(gate.config.appID, privacy: .public), build \(gate.config.build, privacy: .public), client CDHash \(pin, privacy: .public), PID \(getpid()).")
         let listener = NSXPCListener(machServiceName: gate.config.mach)
         listener.delegate = gate; listener.resume()
         return withExtendedLifetime((gate, listener)) { dispatchMain() }

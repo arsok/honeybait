@@ -56,7 +56,7 @@ struct Row {
     }
 }
 final class Database {
-    static let damaged = Issue("honeybait’s data is damaged.")
+    static let damaged = Issue("honeybait's data is damaged.")
     let handle: OpaquePointer
     /// One prepared statement per SQL text, reset after each use.
     private var statements: [String: OpaquePointer] = [:]

@@ -3,7 +3,7 @@ import PackageDescription
 
 var products: [Product] = [.library(name: "HoneybaitCore", targets: ["HoneybaitCore"])]
 var targets: [Target] = [
-    .systemLibrary(name: "CSQLite", pkgConfig: "sqlite3", providers: [.apt(["libsqlite3-dev"])]),
+    .systemLibrary(name: "CSQLite"),
     .target(name: "CFileSafety"),
     .target(name: "HoneybaitCore", dependencies: ["CSQLite", "CFileSafety"]),
     .testTarget(name: "HoneybaitCoreTests", dependencies: ["HoneybaitCore"])

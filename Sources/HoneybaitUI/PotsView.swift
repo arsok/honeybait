@@ -424,7 +424,7 @@ struct AddSheet: View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Add Honeypot").font(.title3.weight(.medium))
-                Text("Places a fake secret file. If a process opens it, you’ll know.")
+                Text("Places a fake secret file. If a process opens it, you'll know.")
                     .font(.callout)
                     .foregroundStyle(HoneyAppearance.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)

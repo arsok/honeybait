@@ -17,6 +17,7 @@ public enum HoneybaitUIRuntime {
         UNUserNotificationCenter.current().delegate = self
         AppModel.shared.start()
         menuBar = MonitorMenuBarController(model: AppModel.shared)
+        AppUpdater.shared.start()
         if LoginLaunch.detected() {
             if let close = AppModel.shared.closeWindow { close() }
             else { AppModel.shared.closeWindowOnAppear = true }
@@ -33,7 +34,10 @@ public enum HoneybaitUIRuntime {
             }
         }
     }
-    func applicationDidBecomeActive(_ notification: Notification) { AppModel.shared.active() }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        AppModel.shared.active()
+        AppUpdater.shared.becameActive()
+    }
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Otherwise the Window menu shows tab items and then hides them.
         NSWindow.allowsAutomaticWindowTabbing = false
@@ -43,6 +47,7 @@ public enum HoneybaitUIRuntime {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     /// Asks before a quit from a menu or ⌘Q. Logout, restart, the Dock and scripts send an Apple event and quit at once.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if AppUpdater.shared.relaunching { return .terminateNow }
         if let event = NSAppleEventManager.shared().currentAppleEvent,
            event.eventClass == 0x6165_7674, // 'aevt'
            event.eventID == 0x7175_6974 { // 'quit'
@@ -62,7 +67,12 @@ public enum HoneybaitUIRuntime {
             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
             didReceive response: UNNotificationResponse) async {
-        guard let id = response.notification.request.content.userInfo["activityID"] as? String else { return }
+        let info = response.notification.request.content.userInfo
+        if info[ReleaseFeed.notification] != nil {
+            await MainActor.run { AppUpdater.shared.notificationOpened() }
+            return
+        }
+        guard let id = info["activityID"] as? String else { return }
         await MainActor.run { AppModel.shared.show(id) }
     }
 }
@@ -126,6 +136,7 @@ private struct HoneybaitApplication: App {
                     Button("Honeypots") { model.navigate(.pots); model.raiseWindow?() }
                         .keyboardShortcut(",", modifiers: .command)
                         .disabled(!menu.honeypotsEnabled)
+                    Button("Check for Updates…") { AppUpdater.shared.checkNow() }
                 }
                 CommandGroup(replacing: .systemServices) {}
                 CommandGroup(after: .windowSize) {

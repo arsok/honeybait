@@ -82,7 +82,7 @@ honeybait asks for a few things during setup, each for one reason:
 - **Notifications** are optional. They let alerts reach you while the window is closed.
 - **Launch at Login** is optional and off by default.
 
-Nothing leaves your Mac. honeybait has no account or analytics, and the app itself never connects to the internet.
+Nothing leaves your Mac. honeybait has no account or analytics, and the app itself connects to the internet only to check GitHub for updates.
 
 ## Safety
 

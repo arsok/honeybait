@@ -123,7 +123,7 @@ import HoneybaitIPC
                     .font(.title.weight(.medium))
                     .liquidText(headline)
                     .accessibilityIdentifier("honeybait.monitoringState")
-                let subtitle = setupComplete ? "Everything set up." : "Leaves fake secret files around. If some process opens one, you’ll know."
+                let subtitle = setupComplete ? "Everything set up." : "Leaves fake secret files around. If some process opens one, you'll know."
                 Text(subtitle)
                     .foregroundStyle(HoneyAppearance.secondaryInk)
                     .multilineTextAlignment(.center)

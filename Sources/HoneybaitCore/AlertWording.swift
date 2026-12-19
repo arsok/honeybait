@@ -26,7 +26,7 @@ public enum AlertWording {
         event.category.isTamper ? "Unknown" : event.origin.name
     }
     public static func tamperNote(_ category: Category, placedAgain: Bool) -> String? {
-        let unknown = "honeybait can’t tell which process did this."
+        let unknown = "honeybait can't tell which process did this."
         switch category {
         case .removed: return placedAgain ? unknown + " It placed the honeypot again." : unknown
         case .replaced: return unknown + " It left the new file alone."
