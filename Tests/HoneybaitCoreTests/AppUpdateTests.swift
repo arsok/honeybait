@@ -2,7 +2,7 @@ import XCTest
 @testable import HoneybaitCore
 
 final class AppUpdateTests: XCTestCase {
-    private let hash = String(repeating: "ab", count: 32)
+    private let checksum = String(repeating: "ab", count: 32)
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
@@ -67,8 +67,8 @@ final class AppUpdateTests: XCTestCase {
 
     func testNewerReleaseOffersItsImageAndDigest() throws {
         // Given
-        let latest = try release(tag: "v0.2.0", assets: [asset("honeybait.tar.gz", digest: "sha256:" + hash),
-                                                         asset("honeybait.dmg", digest: "sha256:" + hash.uppercased())].joined(separator: ","))
+        let latest = try release(tag: "v0.2.0", assets: [asset("honeybait.tar.gz", digest: "sha256:" + checksum),
+                                                         asset("honeybait.dmg", digest: "sha256:" + checksum.uppercased())].joined(separator: ","))
         let current = try XCTUnwrap(AppVersion("0.1"))
         // When
         let update = latest.update(from: current, file: "honeybait.dmg")
@@ -76,16 +76,16 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(update?.version.description, "0.2")
         XCTAssertEqual(update?.page.absoluteString, "https://github.com/arsok/honeybait/releases/tag/v0.2.0")
         XCTAssertEqual(update?.download?.url.lastPathComponent, "honeybait.dmg")
-        XCTAssertEqual(update?.download?.sha256, hash)
+        XCTAssertEqual(update?.download?.sha256, checksum)
     }
 
     func testReleaseWithoutImageOrDigestOffersOnlyItsPage() throws {
         // Given
         let current = try XCTUnwrap(AppVersion("0.1"))
-        let releases = try [release(tag: "v0.2.0", assets: asset("honeybait.tar.gz", digest: "sha256:" + hash)),
+        let releases = try [release(tag: "v0.2.0", assets: asset("honeybait.tar.gz", digest: "sha256:" + checksum)),
                             release(tag: "v0.2.0", assets: asset("honeybait.dmg", digest: nil)),
-                            release(tag: "v0.2.0", assets: asset("honeybait.dmg", digest: "md5:" + hash)),
-                            release(tag: "v0.2.0", assets: asset("honeybait.dmg", digest: "sha256:" + hash.dropLast(2) + "zz"))]
+                            release(tag: "v0.2.0", assets: asset("honeybait.dmg", digest: "md5:" + checksum)),
+                            release(tag: "v0.2.0", assets: asset("honeybait.dmg", digest: "sha256:" + checksum.dropLast(2) + "zz"))]
         // When
         let updates = releases.map { $0.update(from: current, file: "honeybait.dmg") }
         // Then
@@ -96,7 +96,7 @@ final class AppUpdateTests: XCTestCase {
     func testSameOlderOrUnreadableReleaseOffersNothing() throws {
         // Given
         let current = try XCTUnwrap(AppVersion("0.2"))
-        let image = asset("honeybait.dmg", digest: "sha256:" + hash)
+        let image = asset("honeybait.dmg", digest: "sha256:" + checksum)
         let releases = try ["v0.2.0", "0.1.9", "nightly"].map { try release(tag: $0, assets: image) }
         // When
         let updates = releases.map { $0.update(from: current, file: "honeybait.dmg") }
