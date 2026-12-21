@@ -51,7 +51,7 @@ Downloads and installs the latest release into Applications.
 ```sh
 git clone https://github.com/arsok/honeybait.git
 cd honeybait
-bash scripts/build-and-install.sh
+bash scripts/local-build-and-install.sh
 ```
 
 Builds and installs Honeybait locally.  

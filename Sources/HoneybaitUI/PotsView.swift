@@ -22,8 +22,11 @@ import HoneybaitCore
         beginRename(pot)
     }
     func delete(_ pot: Pot) {
-        guard model.canUseApp, DeleteConfirmation.confirm(path: pot.path) else { return }
-        model.mutate { try await $0.deleteHoneypot(pot.id) }
+        guard model.canUseApp else { return }
+        Task {
+            guard await DeleteConfirmation.confirm(path: pot.path), model.canUseApp else { return }
+            model.mutate { try await $0.deleteHoneypot(pot.id) }
+        }
     }
 
     @ViewBuilder func menuItems(for pot: Pot) -> some View {
@@ -45,8 +48,6 @@ struct PotsView: View {
     let actions: HoneypotActions
     @Binding var selection: String?
     @Binding var reveal: String?
-    @Binding var renaming: Pot?
-    @Binding var newName: String
     @State private var hoveredPot: String?
     @State private var listAtTop = true
     var body: some View {
@@ -117,15 +118,6 @@ struct PotsView: View {
             }
         }
         .accessibilityIdentifier("honeybait.pots")
-        .alert("Rename File", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { file in
-            TextField("Filename", text: $newName)
-            Button("Rename") {
-                let name = newName
-                model.mutate { try await $0.rename(file.id, to: name) }
-                renaming = nil
-            }.disabled(newName.isEmpty || newName == file.name || !model.canUseApp)
-            Button("Cancel", role: .cancel) { renaming = nil }
-        } message: { _ in Text("The file stays in the same folder. Monitoring and activity history carry over.") }
     }
 
     private func potRow(_ pot: Pot) -> some View {
@@ -212,53 +204,11 @@ struct PotsView: View {
 
 @MainActor enum DeleteConfirmation {
     static let sentences = ["This will delete the file and stop monitoring.", "Activity history stays."]
-    static let gap: CGFloat = 4
 
-    static func confirm(path: String) -> Bool {
-        let alert = NSAlert()
-        alert.messageText = "Delete this honeypot?"
-        // informativeText sits close under the title; an accessory view sits lower.
-        alert.informativeText = path
-        alert.addButton(withTitle: "Delete Honeypot")
-        alert.addButton(withTitle: "Cancel")
-        alert.icon = NSApp.applicationIconImage
-        alert.accessoryView = note()
-        let response = CenteredAlert.run(alert) { shown in greyPath(path, in: shown.window.contentView) }
-        return response == .alertFirstButtonReturn
-    }
-
-    /// macOS draws informative text in the label colour, so find its field after layout and grey it.
-    private static func greyPath(_ path: String, in view: NSView?) {
-        guard let view else { return }
-        if let field = view as? NSTextField, field.stringValue == path {
-            field.textColor = NSColor.secondaryLabelColor
-            return
-        }
-        for child in view.subviews { greyPath(path, in: child) }
-    }
-
-    private static func note() -> NSView {
-        let width: CGFloat = 220
-        let labels: [NSTextField] = sentences.map { sentence in
-            let label = NSTextField(wrappingLabelWithString: sentence)
-            label.font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
-            label.textColor = NSColor.labelColor
-            label.alignment = .left
-            label.preferredMaxLayoutWidth = width
-            label.isSelectable = false
-            return label
-        }
-        let heights: [CGFloat] = labels.map { $0.fittingSize.height.rounded(.up) }
-        let total = heights.reduce(0, +) + gap * CGFloat(max(labels.count - 1, 0))
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: width, height: total))
-        var top = total
-        for (label, height) in zip(labels, heights) {
-            top -= height
-            label.frame = NSRect(x: 0, y: top, width: width, height: height)
-            box.addSubview(label)
-            top -= gap
-        }
-        return box
+    static func confirm(path: String) async -> Bool {
+        await WindowAlerts.shared.ask(WindowAlert(
+            title: "Delete this honeypot?", message: path, notes: sentences,
+            action: "Delete Honeypot", cancel: "Cancel"))
     }
 }
 

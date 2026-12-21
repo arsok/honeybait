@@ -42,8 +42,8 @@ struct AboutPage: View {
                 SelectableText("Version \(AboutInfo.version)", font: SelectableText.callout,
                                color: NSColor.secondaryLabelColor, alignment: .center, lines: 1)
                     .fixedSize()
-                    // Cancels the text field's own 2 pt side inset, so both gaps around the dot match.
-                    .padding(.horizontal, -2)
+                    // Cancels the text field's side insets, so the gaps around both dots match.
+                    .padding(.horizontal, -4)
                 FooterDot()
                 UpdateLink()
                 FooterDot()
@@ -82,7 +82,7 @@ private struct UpdateLink: View {
                     .accessibilityHidden(true)
             }
         }
-        .modifier(FooterLinkStyle())
+        .modifier(FooterLinkStyle(dimmed: updater.busy))
         .disabled(updater.busy)
         .onChange(of: updater.busy) { _, busy in
             if busy && !spinning && !reduceMotion { spin(.speedUp) }
@@ -114,7 +114,7 @@ private enum SpinPhase {
     // Quadratic half turns start and end at the cruise speed, so the arrow never jerks.
     var animation: Animation {
         switch self {
-        // Waits for the page's 0.24 s fade, so the whole turn plays at full opacity.
+        // Lets the page fade in partly first, so the turn stays visible.
         case .arrive: return Animation.smooth(duration: 0.7).delay(0.1)
         case .speedUp: return Animation.timingCurve(1 / 3, 0, 2 / 3, 1 / 3, duration: 0.6)
         case .cruise: return Animation.linear(duration: 0.6)
@@ -139,23 +139,34 @@ private struct RepositoryLink: View {
 }
 
 private struct FooterLinkStyle: ViewModifier {
+    var dimmed = false
     @State private var hovering = false
     @Environment(\.isEnabled) private var enabled
 
     func body(content: Content) -> some View {
-        // A Link draws in the system link colour on macOS, so a plain button keeps the grey.
+        // A Link draws in the system link colour on macOS, so a button keeps the grey.
         content
-            .buttonStyle(.plain)
+            .buttonStyle(FooterLinkButtonStyle())
             .font(.callout)
             .foregroundStyle(hovering && enabled ? Color.primary : HoneyAppearance.secondaryInk)
+            .opacity(dimmed ? 0.5 : 1)
             .onHover { hovering = $0 }
             .pointerStyle(.link)
             .animation(LiquidMotion.quick, value: hovering)
     }
 }
 
+/// Draws the label without the plain style's disabled look, so the footer fades as one line under an alert.
+private struct FooterLinkButtonStyle: ButtonStyle {
+    // HoneybaitIPC's Configuration hides the protocol's alias in this file.
+    func makeBody(configuration: ButtonStyleConfiguration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
 enum AboutInfo {
     /// SwiftUI previews run outside the app bundle and have no version.
-    static let version: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "—"
+    static let version: String = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        .map { AppVersion($0)?.description ?? $0 } ?? "—"
     static let repository = URL(string: "https://github.com/arsok/honeybait")!
 }

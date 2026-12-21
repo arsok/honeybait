@@ -129,6 +129,11 @@ enum SectionName: String, CaseIterable, Identifiable {
     var raiseWindow: (() -> Void)?
     var closeWindow: (() -> Void)?
     var closeWindowOnAppear = false
+    /// Brings the window forward, reopening it only when it is closed or minimized.
+    func showWindow() {
+        if !NSApp.isActive { NSApp.activate() }
+        if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { raiseWindow?() }
+    }
     static let shared = AppModel()
     var setupVerified: Bool {
         setupBackground == .granted && fda == .granted && phase.live && !data.paused &&
@@ -344,16 +349,14 @@ enum SectionName: String, CaseIterable, Identifiable {
     }
     func uninstallBackgroundService() {
         guard !retrying, config.valid else { return }
-        let alert = NSAlert()
-        alert.messageText = "Remove honeybait's background service?"
-        alert.informativeText = "Monitoring will stop. Your honeypot files and activity history will remain."
-        alert.addButton(withTitle: "Remove")
-        alert.addButton(withTitle: "Cancel")
-        alert.icon = NSApp.applicationIconImage
-        guard CenteredAlert.run(alert) == .alertFirstButtonReturn else { return }
-        retrying = true
-        let configuration = config
         Task {
+            let remove = await WindowAlerts.shared.ask(WindowAlert(
+                title: "Remove honeybait's background service?",
+                message: "Monitoring will stop. Your honeypot files and activity history will remain.",
+                action: "Remove", cancel: "Cancel"))
+            guard remove, !retrying, config.valid else { return }
+            retrying = true
+            let configuration = config
             defer { retrying = false; Task { await refreshRegistration(); await sync() } }
             do {
                 await polls.waitForIdle()
@@ -438,7 +441,6 @@ enum SectionName: String, CaseIterable, Identifiable {
             UserDefaults.standard.set(build, forKey: AppModel.workspaceBuildKey)
         }
     }
-    /// Ends a System Settings visit early: a session that started during the visit already proves the new access.
     private func finishSettingsVisit() {
         returningFromAccessSettings = false
         systemSettingsVisited = false

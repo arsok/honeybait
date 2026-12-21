@@ -181,58 +181,20 @@ enum MenuItemIcon {
 }
 
 @MainActor enum QuitConfirmation {
-    static func confirm() -> Bool {
-        NSApp.activate()
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Quit honeybait?"
-        alert.informativeText = "Monitoring stops until you open honeybait again."
-        // The user chose to quit, so Quit stays the plain default button.
-        alert.addButton(withTitle: "Quit")
-        alert.addButton(withTitle: "Cancel")
-        // Otherwise macOS 26 draws the alert's app icon inside a grey frame.
-        alert.icon = NSApp.applicationIconImage
-        return CenteredAlert.run(alert) == .alertFirstButtonReturn
-    }
-}
+    private static var asking = false
 
-@MainActor enum CenteredAlert {
-    /// `adjust` runs after layout and before the alert shows.
-    static func run(_ alert: NSAlert, adjust: (NSAlert) -> Void = { _ in }) -> NSApplication.ModalResponse {
-        let panel = place(alert, adjust: adjust)
-        panel.level = .modalPanel
-        panel.orderFront(nil)
-        let response = NSApp.runModal(for: panel)
-        panel.orderOut(nil)
-        return response
-    }
-
-    /// Shows an alert that stays until the caller orders it out.
-    static func show(_ alert: NSAlert) {
-        place(alert, adjust: { _ in }).makeKeyAndOrderFront(nil)
-    }
-
-    private static func place(_ alert: NSAlert, adjust: (NSAlert) -> Void) -> NSWindow {
-        // runModal(for:) centres a hidden window high on the screen, so order the alert in at its place first.
-        alert.layout()
-        adjust(alert)
-        let panel = alert.window
-        let host = ([NSApp.mainWindow].compactMap { $0 } + NSApp.orderedWindows).first {
-            $0 !== panel && $0.isVisible && !$0.isMiniaturized && $0.canBecomeMain
+    /// Answers later through reply(toApplicationShouldTerminate:), since the window draws the alert.
+    static func confirm() -> NSApplication.TerminateReply {
+        guard !asking else { return .terminateCancel }
+        asking = true
+        Task {
+            // The user chose to quit, so Quit stays the default button.
+            let quit = await WindowAlerts.shared.ask(WindowAlert(
+                title: "Quit honeybait?", message: "Monitoring stops until you open honeybait again.",
+                action: "Quit", cancel: "Cancel"))
+            asking = false
+            NSApp.reply(toApplicationShouldTerminate: quit)
         }
-        let screen = (host?.screen ?? NSScreen.main)?.visibleFrame
-        if let area = host?.frame ?? screen {
-            panel.setFrameOrigin(centered(panel.frame.size, in: area, within: screen))
-        }
-        return panel
-    }
-
-    private static func centered(_ size: CGSize, in area: CGRect, within screen: CGRect?) -> CGPoint {
-        var origin = CGPoint(x: (area.midX - size.width / 2).rounded(), y: (area.midY - size.height / 2).rounded())
-        if let screen {
-            origin.x = min(max(origin.x, screen.minX), max(screen.minX, screen.maxX - size.width))
-            origin.y = min(max(origin.y, screen.minY), max(screen.minY, screen.maxY - size.height))
-        }
-        return origin
+        return .terminateLater
     }
 }

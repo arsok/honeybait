@@ -13,7 +13,7 @@ import HoneybaitMonitor
         guard geteuid() != 0 else { exit(77) }
         guard Bundle.main.bundleURL.pathExtension == "app",
               Bundle.main.bundleIdentifier != nil else {
-            let message = "honeybait must run from its packaged .app. Select the honeybaitrun scheme in Xcode or run bash scripts/package-mac.sh --open.\n"
+            let message = "honeybait must run from its packaged .app. Select the honeybaitrun scheme in Xcode or run bash scripts/local-package-mac.sh --open.\n"
             FileHandle.standardError.write(Data(message.utf8))
             exit(78)
         }

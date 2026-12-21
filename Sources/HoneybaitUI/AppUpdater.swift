@@ -37,12 +37,17 @@ import HoneybaitCore
         }
     }
 
-    /// Shows every result of a check the person asks for, up to date and failures included.
+    /// Opens About and shows every result of the check there, up to date and failures included.
     func checkNow() {
-        if let progress { progress.raise(); return }
+        let model = AppModel.shared
+        if progress != nil { model.showWindow(); return }
+        // Leaves a window that already shows About untouched.
+        if model.section != .about { model.navigate(.about) }
+        model.showWindow()
         Task {
+            // The alert opens in the same update that ends the check, so About's link never flashes enabled.
             switch await fetchLatest() {
-            case .available(let update): present(update)
+            case .available(let update): await present(update)
             case .current: inform("honeybait is up to date.", "Version \(AboutInfo.version) is the latest version.")
             case .failed(let reason): inform("Couldn't check for updates.", reason)
             }
@@ -53,13 +58,13 @@ import HoneybaitCore
         guard let update = pending, NSApp.modalWindow == nil else { return }
         pending = nil
         // Lets the activation finish before the alert opens.
-        Task { present(update) }
+        Task { await present(update) }
     }
 
     func notificationOpened() {
         if let update = pending {
             pending = nil
-            present(update)
+            Task { await present(update) }
         } else if latest == nil {
             checkNow()
         }
@@ -87,7 +92,7 @@ import HoneybaitCore
         let offered = UserDefaults.standard.object(forKey: Self.offeredKey) as? Date
         guard UpdateSchedule.offerDue(last: offered, now: .now, calendar: .current) else { return }
         if NSApp.isActive && NSApp.modalWindow == nil {
-            present(update)
+            Task { await present(update) }
             return
         }
         recordOffer()
@@ -103,21 +108,18 @@ import HoneybaitCore
         }
     }
 
-    private func present(_ update: AvailableUpdate) {
+    private func present(_ update: AvailableUpdate) async {
         guard !presenting, progress == nil else { return }
         presenting = true
-        defer { presenting = false }
         pending = nil
         recordOffer()
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [ReleaseFeed.notification])
         let installable = update.download != nil && UpdateInstaller.replaceable(Bundle.main.bundleURL)
-        let alert = NSAlert()
-        alert.messageText = Self.offerTitle
-        alert.informativeText = Self.offerText(update)
-        alert.addButton(withTitle: installable ? "Update" : "Download")
-        let later = alert.addButton(withTitle: "Not Now")
-        later.keyEquivalent = "\u{1b}"
-        guard show(alert) == .alertFirstButtonReturn else { return }
+        let accepted = await WindowAlerts.shared.ask(WindowAlert(
+            title: Self.offerTitle, message: Self.offerText(update),
+            action: installable ? "Update" : "Download", cancel: "Not Now"))
+        presenting = false
+        guard accepted else { return }
         if installable { install(update) } else { NSWorkspace.shared.open(update.page) }
     }
 
@@ -132,7 +134,7 @@ import HoneybaitCore
             do {
                 let successor = try await UpdateInstaller.install(download, version: update.version, over: app,
                     progress: { fraction in Task { @MainActor in window.advance(fraction) } },
-                    installing: { Task { @MainActor in window.installing() } })
+                    installing: { Task { @MainActor in window.startInstalling() } })
                 await AppModel.shared.handOff(to: successor.codeHash, build: successor.build)
                 relaunch(app)
             } catch {
@@ -163,20 +165,16 @@ import HoneybaitCore
             inform("Couldn't install the update.", ReleaseFeed.unreachableMessage)
             return
         }
-        let alert = NSAlert()
-        alert.messageText = "Couldn't install the update."
-        alert.informativeText = error.localizedDescription
-        alert.addButton(withTitle: "Download")
-        alert.addButton(withTitle: "Cancel")
-        if show(alert) == .alertFirstButtonReturn { NSWorkspace.shared.open(page) }
+        Task {
+            let download = await WindowAlerts.shared.ask(WindowAlert(
+                title: "Couldn't install the update.", message: error.localizedDescription,
+                action: "Download", cancel: "Cancel"))
+            if download { NSWorkspace.shared.open(page) }
+        }
     }
 
     private func inform(_ title: String, _ text: String) {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = text
-        alert.addButton(withTitle: "OK")
-        _ = show(alert)
+        WindowAlerts.shared.show(WindowAlert(title: title, message: text, action: "OK"))
     }
 
     private static let offerTitle = "Update Available"
@@ -184,12 +182,6 @@ import HoneybaitCore
     private static func offerText(_ update: AvailableUpdate) -> String { "Version \(update.version) is ready to install." }
 
     private func recordOffer() { UserDefaults.standard.set(Date.now, forKey: Self.offeredKey) }
-
-    private func show(_ alert: NSAlert) -> NSApplication.ModalResponse {
-        NSApp.activate()
-        alert.icon = NSApp.applicationIconImage
-        return CenteredAlert.run(alert)
-    }
 }
 
 enum ReleaseFeed {
@@ -368,59 +360,35 @@ private final class DownloadProgress: NSObject, URLSessionTaskDelegate, @uncheck
     }
 }
 
-/// Keeps the alert on screen without a modal session, so the download runs and Cancel answers.
-@MainActor final class UpdateProgress: NSObject {
-    private let alert = NSAlert()
-    private let bar = NSProgressIndicator(frame: NSRect(x: 0, y: 0, width: 228, height: 16))
-    private let cancel: @MainActor () -> Void
+/// Shows the download in a window alert that nobody awaits, so the download runs and Cancel answers.
+@MainActor final class UpdateProgress: ObservableObject {
+    /// Stays nil while the server sends no length.
+    @Published private(set) var fraction: Double?
+    @Published private(set) var installing = false
+    let cancel: @MainActor () -> Void
+    private var shown: UUID?
 
     init(cancel: @escaping @MainActor () -> Void) {
         self.cancel = cancel
-        super.init()
-        alert.messageText = "Updating honeybait…"
-        alert.icon = NSApp.applicationIconImage
-        bar.style = .bar
-        bar.isIndeterminate = true
-        bar.minValue = 0
-        bar.maxValue = 1
-        alert.accessoryView = bar
-        let button = alert.addButton(withTitle: "Cancel")
-        // NSAlert's own button action ends a modal session, and this alert runs none.
-        button.target = self
-        button.action = #selector(cancelled)
     }
 
     func show() {
-        NSApp.activate()
-        CenteredAlert.show(alert)
-        bar.startAnimation(nil)
+        let alert = WindowAlert(title: "Updating honeybait…", progress: self)
+        shown = alert.id
+        WindowAlerts.shared.show(alert)
     }
 
-    func raise() {
-        NSApp.activate()
-        alert.window.makeKeyAndOrderFront(nil)
-    }
-
-    /// Stays indeterminate while the server sends no length.
     func advance(_ fraction: Double) {
-        guard fraction > 0, alert.buttons.first?.isEnabled == true else { return }
-        if bar.isIndeterminate {
-            bar.stopAnimation(nil)
-            bar.isIndeterminate = false
-        }
-        bar.doubleValue = fraction
+        guard fraction > 0, !installing else { return }
+        self.fraction = fraction
     }
 
-    func installing() {
-        alert.buttons.first?.isEnabled = false
-        bar.isIndeterminate = true
-        bar.startAnimation(nil)
+    func startInstalling() {
+        installing = true
+        fraction = nil
     }
 
     func close() {
-        bar.stopAnimation(nil)
-        alert.window.orderOut(nil)
+        if let shown { WindowAlerts.shared.close(shown) }
     }
-
-    @objc private func cancelled() { cancel() }
 }

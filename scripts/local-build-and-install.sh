@@ -13,6 +13,15 @@ STAGED="/Applications/.$NAME-new.$$"
 BACKUP="/Applications/.$NAME-old.$$"
 
 needs_sudo=0
+launch=0
+
+while (( $# )); do
+    case "$1" in
+        --open) launch=1 ;;
+        *) printf 'Usage: bash %s [--open]\n' "$me" >&2; exit 64 ;;
+    esac
+    shift
+done
 
 step() { printf '\n==> %s\n' "$*"; }
 ok() { printf '\n✓ %s\n' "$*"; }
@@ -67,8 +76,8 @@ os="$(sw_vers -productVersion)"
 (( ${os%%.*} >= 26 )) ||
     fail "honeybait needs macOS 26 or later. This Mac runs macOS $os."
 
-[[ -f Package.swift && -f scripts/package-mac.sh ]] ||
-    fail "Keep $me in the honeybait repository, next to Package.swift and scripts/package-mac.sh."
+[[ -f Package.swift && -f scripts/local-package-mac.sh ]] ||
+    fail "Keep $me in the honeybait repository, next to Package.swift and scripts/local-package-mac.sh."
 
 # Developer tools.
 if ! xcode-select -p >/dev/null 2>&1; then
@@ -92,9 +101,7 @@ if [[ ! -w /Applications ]] ||
 fi
 
 # Build and package.
-step "Building honeybait. The first build takes a few minutes."
-
-bash scripts/package-mac.sh ||
+bash scripts/local-package-mac.sh ||
     fail "The build failed. See the messages above."
 
 # Verify build output.
@@ -154,3 +161,7 @@ else
 fi
 
 printf 'Location: %s\n' "$APP"
+
+if (( launch )); then
+    open "$APP"
+fi

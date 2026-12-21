@@ -53,7 +53,7 @@ public enum HoneybaitUIRuntime {
            event.eventID == 0x7175_6974 { // 'quit'
             return .terminateNow
         }
-        return QuitConfirmation.confirm() ? .terminateNow : .terminateCancel
+        return QuitConfirmation.confirm()
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows visible: Bool) -> Bool {
         if !visible { AppModel.shared.raiseWindow?() }

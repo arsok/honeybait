@@ -299,7 +299,7 @@ struct ActivityInspector: View {
     @ObservedObject var model: AppModel
     var showHoneypot: (String) -> Void = { _ in }
     var honeypotsOpen = false
-    @State private var trust: Activity?
+    @State private var confirmingTrust = false
     /// The switch moves at once and the stored rule follows. An unconfirmed value slides back.
     @State private var pending: PendingTrust?
     @State private var detailsPosition = ScrollPosition(edge: .top)
@@ -356,17 +356,12 @@ struct ActivityInspector: View {
         }
         .animation(reduceMotion ? nil : LiquidMotion.surface, value: model.chosen?.id)
         .accessibilityIdentifier("honeybait.eventDetails")
-        .confirmationDialog("Trust this process?", isPresented: Binding(get: { trust != nil }, set: { if !$0 { trust = nil } }), presenting: trust) { e in
-            Button("Trust Process") { model.mutate(.records) { try await $0.trust(event: e.id) }; trust = nil }
-                .keyboardShortcut(.defaultAction)
-            Button("Cancel", role: .cancel) { trust = nil; pending = nil }
-        } message: { e in Text(trustMessage(e.origin)) }
         .task(id: pending) {
-            // Confirming keeps the switch on while the store saves the rule; a dismissal without Cancel slides it back.
+            // Confirming keeps the switch on while the store saves the rule.
             guard pending != nil else { return }
             repeat {
                 do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
-            } while trust != nil
+            } while confirmingTrust
             pending = nil
         }
         .onChange(of: model.chosen?.id) { _, _ in
@@ -445,8 +440,18 @@ struct ActivityInspector: View {
     private func flipTrust(_ e: Activity, on: Bool, keys: [String]) {
         guard e.origin.ruleKey != nil, model.chosen?.id == e.id, model.canEditLocalRecords else { return }
         pending = PendingTrust(event: e.id, trusted: !on)
-        if !on { trust = e }
+        if !on { confirmTrust(e) }
         else { model.mutate(.records) { store in for key in keys { try await store.revoke(key) } } }
+    }
+    private func confirmTrust(_ e: Activity) {
+        confirmingTrust = true
+        Task {
+            let trusted = await WindowAlerts.shared.ask(WindowAlert(
+                title: "Trust this process?", message: trustMessage(e.origin),
+                action: "Trust Process", cancel: "Cancel"))
+            if trusted { model.mutate(.records) { try await $0.trust(event: e.id) } } else { pending = nil }
+            confirmingTrust = false
+        }
     }
 
     /// The text states the stored rule, so it changes when the store saves or removes the trust, never while the confirmation is open.

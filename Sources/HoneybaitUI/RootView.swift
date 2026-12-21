@@ -5,11 +5,11 @@ import HoneybaitIPC
 
 @MainActor struct RootView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var alerts = WindowAlerts.shared
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var addSheet = AddSheetPresenter()
-    @State private var confirmingClear = false
     @State private var tableSort = [KeyPathComparator(\Activity.time, order: .reverse)]
     @State private var revealedWorkspace = false
     @State private var showedAccessStep = false
@@ -44,13 +44,9 @@ import HoneybaitIPC
     private var pageFades: Bool { !model.cameFromAbout }
     @State private var selectedPot: String?
     @State private var revealedPot: String?
-    @State private var renamingPot: Pot?
     @State private var newName = ""
     private var potActions: HoneypotActions {
-        HoneypotActions(model: model, beginRename: { pot in
-            newName = pot.name
-            renamingPot = pot
-        })
+        HoneypotActions(model: model, beginRename: { pot in rename(pot) })
     }
     /// Keeps the inspected selection through transient list relayouts.
     private var potSelection: Binding<String?> {
@@ -258,6 +254,7 @@ import HoneybaitIPC
             pages
         }
         .frame(minWidth: 1000, maxWidth: .infinity, minHeight: 500, maxHeight: .infinity)
+        .modifier(WindowAlertLayer(alerts: alerts))
         .accessibilityIdentifier("honeybait.mainWorkspace")
         .honeyWindowSurface(onWindowChange: addSheet.attach)
     }
@@ -275,6 +272,9 @@ import HoneybaitIPC
                 model.navigate(destination)
             }
             .fixedSize()
+            // Follows the page's fade, so the toolbar dims and comes back with it.
+            .disabled(alerts.shown)
+            .animation(reduceMotion ? nil : WindowAlerts.fade(showing: alerts.shown), value: alerts.shown)
         }
     }
 
@@ -296,7 +296,7 @@ import HoneybaitIPC
     private var primaryAction: some View {
         Button {
             guard ready, primaryActionEnabled else { return }
-            if page == .activity { confirmingClear = true }
+            if page == .activity { confirmClear() }
             else if page == .pots { addSheet.present(model: model) }
         } label: {
             ZStack {
@@ -314,8 +314,9 @@ import HoneybaitIPC
             .padding(.horizontal, 6)
             .frame(minWidth: 84, alignment: .center)
         }
-        .disabled(!primaryActionEnabled)
+        .disabled(!primaryActionEnabled || alerts.shown)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: primaryActionEnabled)
+        .animation(reduceMotion ? nil : WindowAlerts.fade(showing: alerts.shown), value: alerts.shown)
         .keyboardShortcut(page == .pots ? KeyboardShortcut("n", modifiers: .command) : nil)
         .accessibilityLabel(toolbarTitle)
         .accessibilityIdentifier(page == .activity ? "honeybait.clearActivity" : "honeybait.addHoneypot")
@@ -328,24 +329,41 @@ import HoneybaitIPC
         }
     }
 
-    private var confirmationWindow: some View {
-        toolbarWindow
-            .confirmationDialog("Clear all activity?", isPresented: $confirmingClear, titleVisibility: .visible) {
-                Button("Clear Activity") { model.clearActivity() }
-                    .keyboardShortcut(.defaultAction)
-                Button("Cancel", role: .cancel) { }
-            } message: { Text("This removes recorded activity. Honeypot files and trusted processes stay.") }
+    private func confirmClear() {
+        Task {
+            let clear = await WindowAlerts.shared.ask(WindowAlert(
+                title: "Clear all activity?",
+                message: "This removes recorded activity. Honeypot files and trusted processes stay.",
+                action: "Clear Activity", cancel: "Cancel"))
+            if clear, ready { model.clearActivity() }
+        }
     }
 
-    private var messagePresented: Binding<Bool> {
-        Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })
+    private func rename(_ pot: Pot) {
+        newName = pot.name
+        Task {
+            let field = WindowAlertField(placeholder: "Filename", text: $newName) { name in
+                !name.isEmpty && name != pot.name && model.canUseApp
+            }
+            let confirmed = await WindowAlerts.shared.ask(WindowAlert(
+                title: "Rename File",
+                message: "The file stays in the same folder. Monitoring and activity history carry over.",
+                field: field, action: "Rename", cancel: "Cancel"))
+            guard confirmed, ready else { return }
+            let name = newName
+            model.mutate { try await $0.rename(pot.id, to: name) }
+        }
     }
 
     private var presentedWindow: some View {
-        confirmationWindow
-            .alert("honeybait", isPresented: messagePresented) {
-                Button("OK", role: .cancel) { model.message = nil }
-            } message: { Text(model.message ?? "") }
+        toolbarWindow
+            .onChange(of: model.message, initial: true) { _, text in
+                guard let text else { return }
+                Task {
+                    _ = await WindowAlerts.shared.ask(WindowAlert(title: "honeybait", message: text, action: "OK"))
+                    if model.message == text { model.message = nil }
+                }
+            }
     }
 
     private var navigationObservedWindow: some View {
@@ -383,8 +401,6 @@ import HoneybaitIPC
                 if !shown {
                     model.forgetWorkspace()
                     addSheet.dismiss()
-                    confirmingClear = false
-                    renamingPot = nil
                     selectedPot = nil
                     model.clearActivitySelection()
                     if model.section != .about { model.navigate(.activity) }
@@ -402,8 +418,7 @@ import HoneybaitIPC
             ActivityView(model: model, sort: $tableSort, active: page == .activity, showHoneypot: showHoneypot, honeypotsOpen: ready)
                 .accessibilityIdentifier("honeybait.activityPage")
                 .modifier(WorkspaceVisibility(visible: workspacePage == .activity, animated: pageFades))
-            PotsView(model: model, actions: potActions, selection: potSelection, reveal: $revealedPot,
-                     renaming: $renamingPot, newName: $newName)
+            PotsView(model: model, actions: potActions, selection: potSelection, reveal: $revealedPot)
                 .modifier(WorkspaceVisibility(visible: workspacePage == .pots, animated: pageFades))
         }
     }

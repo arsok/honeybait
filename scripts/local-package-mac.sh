@@ -15,7 +15,7 @@ while (($#)); do
     --dmg) dmg=1 ;;
     --release) mode=native ;;
     --notarize) shift; notary="${1:?pass a notarytool keychain profile}" ;;
-    *) echo "Usage: scripts/package-mac.sh [--open] [--dmg] [--release] [--notarize KEYCHAIN_PROFILE]" >&2; exit 64 ;;
+    *) echo "Usage: scripts/local-package-mac.sh [--open] [--dmg] [--release] [--notarize KEYCHAIN_PROFILE]" >&2; exit 64 ;;
   esac
   shift
 done

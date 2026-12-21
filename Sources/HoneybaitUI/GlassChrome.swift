@@ -158,23 +158,27 @@ extension EnvironmentValues {
 /// An explicit capsule, since a macOS glass button can pick a rectangular bezel in an inspector.
 struct GlassActionStyle: ViewModifier {
     var prominent = false
+    /// Draws plain fills, since glass inside a fading or growing view turns milky.
+    var solid = false
 
     func body(content: Content) -> some View {
-        content.buttonStyle(CapsuleGlassButtonStyle(prominent: prominent))
+        content.buttonStyle(CapsuleGlassButtonStyle(prominent: prominent, solid: solid))
     }
 }
 
 private struct CapsuleGlassButtonStyle: ButtonStyle {
     let prominent: Bool
+    let solid: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        GlassCapsuleButton(configuration: configuration, prominent: prominent)
+        GlassCapsuleButton(configuration: configuration, prominent: prominent, solid: solid)
     }
 }
 
 private struct GlassCapsuleButton: View {
     let configuration: ButtonStyleConfiguration
     let prominent: Bool
+    let solid: Bool
     @Environment(\.controlSize) private var size
     @Environment(\.isEnabled) private var enabled
     @Environment(\.isFocused) private var focused
@@ -204,7 +208,8 @@ private struct GlassCapsuleButton: View {
     private var labelFont: Font {
         Font.body.weight(.medium)
     }
-    private var solid: Bool { reduceTransparency || contrast == .increased }
+    private var accessible: Bool { reduceTransparency || contrast == .increased }
+    private var filled: Bool { solid || accessible }
     private var pressed: Bool { configuration.isPressed && enabled }
     private var hovering: Bool { pointer != nil && enabled }
 
@@ -255,7 +260,7 @@ private struct GlassCapsuleButton: View {
     }
 
     @ViewBuilder private func surface(_ shape: Capsule) -> some View {
-        if solid {
+        if filled {
             shape.fill(prominent && enabled ? HoneyAppearance.prominentSolid : HoneyAppearance.standardSolid)
         } else {
             let shown = pageShown && appeared
@@ -268,7 +273,7 @@ private struct GlassCapsuleButton: View {
     }
 
     @ViewBuilder private func response(_ shape: Capsule) -> some View {
-        if solid {
+        if filled {
             shape.fill(Color.primary.opacity(hovering ? 0.08 : 0))
                 .allowsHitTesting(false)
         } else {
@@ -289,7 +294,7 @@ private struct GlassCapsuleButton: View {
         if focused {
             shape.strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 2)
                 .allowsHitTesting(false)
-        } else if solid {
+        } else if accessible {
             shape.strokeBorder(Color.primary.opacity(0.6), lineWidth: 1)
                 .allowsHitTesting(false)
         }

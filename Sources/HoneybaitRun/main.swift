@@ -5,7 +5,7 @@ import Darwin
 let source = URL(fileURLWithPath: #filePath)
 let root = source.deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent()
-let script = root.appendingPathComponent("scripts/package-mac.sh")
+let script = root.appendingPathComponent("scripts/local-package-mac.sh")
 
 func fail(_ message: String, status: Int32 = 78) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
@@ -14,7 +14,7 @@ func fail(_ message: String, status: Int32 = 78) -> Never {
 
 guard FileManager.default.fileExists(atPath: script.path),
       FileManager.default.fileExists(atPath: root.appendingPathComponent("Package.swift").path) else {
-    fail("Cannot locate the source checkout. Run bash scripts/package-mac.sh --open from the project directory.")
+    fail("Cannot locate the source checkout. Run bash scripts/local-package-mac.sh --open from the project directory.")
 }
 
 let process = Process()
