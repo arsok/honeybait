@@ -1,6 +1,6 @@
 #!/bin/sh
 # Does a fresh remote install into /Applications or a clean replacement of the old version.
-# curl -fsSL https://raw.githubusercontent.com/arsok/honeybait/main/install.sh | sh
+# curl -fsSL https://raw.githubusercontent.com/arsok/honeybait/master/scripts/install.sh | bash
 
 set -eu
 
