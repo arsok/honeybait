@@ -5,10 +5,11 @@ import HoneybaitCore
 import HoneybaitIPC
 import CNativeES
 
-// Producer callbacks touch only this bounded mailbox.
+private let providerLog = Logger(subsystem: "com.qbutton.honeybait", category: "Provider")
+
+/// Producer callbacks touch only this bounded mailbox.
 final class Inbox: @unchecked Sendable {
     let lock = NSLock()
-    private let log = Logger(subsystem: "com.qbutton.honeybait", category: "Provider")
     private var keys = Set<FileKey>(), queue = [OpenRecord]()
     private var outstanding: (id: UUID, records: [OpenRecord])?
     private var probe: ReadProbe?
@@ -29,7 +30,7 @@ final class Inbox: @unchecked Sendable {
     func state(_ value: Phase, _ fda: Grant, _ message: String) {
         lock.withLock {
             if phase != value || grant != fda || note != message {
-                log.notice("Provider phase: \(value.rawValue, privacy: .public); access: \(fda.rawValue, privacy: .public); reason: \(message, privacy: .public)")
+                providerLog.notice("Provider phase: \(value.rawValue, privacy: .public); access: \(fda.rawValue, privacy: .public); reason: \(message, privacy: .public)")
             }
             phase = value; grant = fda; note = message
         }
@@ -40,7 +41,7 @@ final class Inbox: @unchecked Sendable {
             if let probe, record.key == probe.key {
                 if phase == .connecting && probe.matches(record) {
                     phase = .monitoring; grant = .granted; note = "Watch set verified by a read-open probe."
-                    log.notice("Client read-open probe confirmed; watch set ready.")
+                    providerLog.notice("Client read-open probe confirmed; watch set ready.")
                 }
                 return // A probe never becomes activity or a notification.
             }
@@ -137,7 +138,7 @@ final class LoggerSource: @unchecked Sendable {
             inbox.state(.unavailable, .unknown, "Could not start /usr/bin/eslogger: \(String(cString: strerror(result))) (\(result)).")
             return
         }
-        Logger(subsystem: "com.qbutton.honeybait", category: "Provider").notice("Started eslogger PID \(pid).")
+        providerLog.notice("Started eslogger PID \(pid).")
         let child = LoggerChild(pid: pid)
         self.child = child
         let readers = DispatchGroup()
@@ -172,7 +173,7 @@ final class LoggerSource: @unchecked Sendable {
                             malformed += 1; inbox.loss(1)
                             if malformed == 1 {
                                 let reason = LoggerStartupDiagnostics.schemaFailure(error)
-                                Logger(subsystem: "com.qbutton.honeybait", category: "Provider").error("eslogger record decoding failed: \(reason, privacy: .public)")
+                                providerLog.error("eslogger record decoding failed: \(reason, privacy: .public)")
                             }
                         }
                     }
@@ -185,7 +186,7 @@ final class LoggerSource: @unchecked Sendable {
             } catch {
                 inbox.loss(1)
                 let e = error as NSError
-                Logger(subsystem: "com.qbutton.honeybait", category: "Provider").error("eslogger stdout read failed: \(e.domain, privacy: .public) \(e.code)")
+                providerLog.error("eslogger stdout read failed: \(e.domain, privacy: .public) \(e.code)")
             }
         }
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -202,7 +203,7 @@ final class LoggerSource: @unchecked Sendable {
         inbox.state(.fda, .denied, "eslogger reported a Full Disk Access denial for its responsible process.")
     }
     private func finished(_ status: Int32) {
-        Logger(subsystem: "com.qbutton.honeybait", category: "Provider").notice("eslogger exited with status \(status).")
+        providerLog.notice("eslogger exited with status \(status).")
         if flag.withLock({ !stopping && !denied }) {
             inbox.state(.unavailable, .unknown, "eslogger exited (status \(status)). Monitoring is unavailable.")
         }

@@ -1,7 +1,6 @@
 import SwiftUI
 import AppKit
 import HoneybaitCore
-import HoneybaitIPC
 
 struct AboutPage: View {
     @State private var iconTaps = 0
@@ -111,7 +110,7 @@ private enum SpinPhase {
 
     var degrees: Double { self == .speedUp || self == .slowDown ? 180 : 360 }
 
-    // Quadratic half turns start and end at the cruise speed, so the arrow never jerks.
+    /// Quadratic half turns start and end at the cruise speed, so the arrow never jerks.
     var animation: Animation {
         switch self {
         // Lets the page fade in partly first, so the turn stays visible.
@@ -158,8 +157,7 @@ private struct FooterLinkStyle: ViewModifier {
 
 /// Draws the label without the plain style's disabled look, so the footer fades as one line under an alert.
 private struct FooterLinkButtonStyle: ButtonStyle {
-    // HoneybaitIPC's Configuration hides the protocol's alias in this file.
-    func makeBody(configuration: ButtonStyleConfiguration) -> some View {
+    func makeBody(configuration: Configuration) -> some View {
         configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
     }
 }

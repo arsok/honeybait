@@ -1,0 +1,102 @@
+name: Publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      new_features:
+        description: "New Features: (separate items with ';')"
+        type: string
+      bug_fixes:
+        description: "Bug Fixes: (separate items with ';')"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Branch
+        if: github.ref != 'refs/heads/master'
+        run: |
+          echo "::error::Run Publish from master."
+          exit 1
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Version
+        id: version
+        run: |
+          version="$(sed -n 's/^APP_VERSION *= *//p' Packaging/Version.xcconfig)"
+          if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+            echo "::error::APP_VERSION in Packaging/Version.xcconfig is '$version', not a version number."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "::error::v$version is already released. Raise APP_VERSION in Packaging/Version.xcconfig, push, and run Publish again."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Release notes
+        env:
+          NEW_FEATURES: ${{ inputs.new_features }}
+          BUG_FIXES: ${{ inputs.bug_fixes }}
+        run: |
+          notes="$RUNNER_TEMP/notes.md"
+          : > "$notes"
+          section() {
+            local items
+            # The form fields are one line, so ";" separates the items.
+            items="$(printf '%s\n' "$2" | tr ';' '\n' | sed -E 's/^[[:space:]]*([-*][[:space:]]+)?//; s/[[:space:]]+$//; /^$/d')"
+            if [[ -z "$items" ]]; then return; fi
+            if [[ -s "$notes" ]]; then echo >> "$notes"; fi
+            echo "## $1" >> "$notes"
+            printf '%s\n' "$items" | sed 's/^/- /' >> "$notes"
+          }
+          section "New Features" "$NEW_FEATURES"
+          section "Bug Fixes" "$BUG_FIXES"
+          if [[ ! -s "$notes" ]]; then
+            echo "::error::Fill in New features or Bug fixes."
+            exit 1
+          fi
+          cat "$notes" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build
+        run: bash scripts/local-package-mac.sh --dmg
+      - name: Check the DMG
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mnt="$RUNNER_TEMP/dmg"
+          mkdir "$mnt"
+          # Mounts the way the in-app updater does.
+          diskutil image attach --readOnly --nobrowse --mountPoint "$mnt" dist/honeybait.dmg >/dev/null
+          trap 'diskutil eject "$mnt" >/dev/null' EXIT
+          shown="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$mnt/honeybait.app/Contents/Info.plist")"
+          if [[ "$shown" != "$VERSION" ]]; then
+            echo "::error::The DMG holds honeybait $shown, expected $VERSION."
+            exit 1
+          fi
+          codesign --verify --deep --strict "$mnt/honeybait.app"
+          if [[ "$(readlink "$mnt/Applications")" != /Applications || ! -s "$mnt/.background.tiff" || ! -s "$mnt/.DS_Store" ]]; then
+            echo "::error::The DMG window layout is missing."
+            exit 1
+          fi
+          echo "honeybait $shown, $(lipo -archs "$mnt/honeybait.app/Contents/MacOS/honeybait")" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "v$VERSION" dist/honeybait.dmg --target "$GITHUB_SHA" --latest \
+            --title "honeybait v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"

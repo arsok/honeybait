@@ -6,12 +6,12 @@ import HoneybaitIPC
 @MainActor struct MonitoringSetupView: View {
     @ObservedObject var model: AppModel
     @State private var settledUnavailable = false
-    // Lags the model's action, so a busy → idle → busy bounce never flickers the capsule.
+    /// Lags the model's action, so a busy → idle → busy bounce never flickers the capsule.
     @State private var shownAction: SetupAction?
     @State private var clicks = 0
-    // After a click the capsule stays busy long enough to read as a step.
+    /// After a click the capsule stays busy long enough to read as a step.
     @State private var busySince: Date?
-    // Starts at the model's count, so showing setup again never shakes by itself.
+    /// Starts at the model's count, so showing setup again never shakes by itself.
     @State private var answeredDeclines: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -48,7 +48,7 @@ import HoneybaitIPC
         guard settledUnavailable else { return nil }
         if model.setupBackground == .unverified { return "The background service status could not be verified." }
         if model.serviceConnectionFailed { return "The background service did not respond. Enable it again to continue." }
-        if settledUnavailable && state == .unavailable && serviceGranted { return model.note }
+        if state == .unavailable && serviceGranted { return model.note }
         return nil
     }
     private var serviceStatus: String {
@@ -61,7 +61,7 @@ import HoneybaitIPC
         case .unverified, .granted: return "Not verified"
         }
     }
-    // Only the background service can check Full Disk Access, so without it the status is unknown.
+    /// Only the background service can check Full Disk Access, so without it the status is unknown.
     private var accessStatus: String {
         if accessGranted || setupComplete { return "Allowed" }
         if !serviceGranted { return "Awaiting check" }

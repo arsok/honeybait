@@ -1,10 +1,6 @@
 import Foundation
 import CFileSafety
-#if canImport(Darwin)
 import Darwin
-#else
-import Glibc
-#endif
 
 public actor Store {
     private let root: URL
@@ -29,10 +25,8 @@ public actor Store {
         try fm.createDirectory(at: root.deletingLastPathComponent(), withIntermediateDirectories: true)
         self.root = root
         self.seedDirectory = seedDirectory
-        for folder in [root] {
-            let status = honeybait_private_directory(folder.path)
-            guard status == 0 else { throw Issue("Cannot secure \(folder.path): \(String(cString: strerror(status))).") }
-        }
+        let status = honeybait_private_directory(root.path)
+        guard status == 0 else { throw Issue("Cannot secure \(root.path): \(String(cString: strerror(status))).") }
         let fd = honeybait_lock(root.appendingPathComponent("store.lock").path)
         guard fd >= 0 else { throw Issue("honeybait couldn't open its data. Another copy may be running: \(String(cString: strerror(errno))).") }
         do {
@@ -476,7 +470,6 @@ public actor Store {
     private func fileError(_ code: Int32, _ path: String) -> Issue {
         Issue("\(path): \(String(cString: strerror(code))). Choose another name, or put the honeypot in the secrets folder.")
     }
-
     private func activity(_ row: Row) throws -> Activity {
         guard let category = Category(rawValue: try row.text("category")) else { throw Database.damaged }
         return Activity(id: try row.text("id"), fileID: try row.text("file"), path: try row.text("path"), openedPath: try row.text("actual"),
@@ -575,7 +568,8 @@ public actor Store {
                 try db.exec(SQL.prune)
             }
             let saved = try db.rows("SELECT \(SQL.eventColumns) FROM events WHERE id=?", [.text(id)])
-            guard let row = saved.first else { return nil } // very old delivery beyond retention
+            // Pruning drops the new row at once when 2,000 newer events are kept.
+            guard let row = saved.first else { return nil }
             return Recorded(activity: try activity(row), notify: previous == nil && category.alerts)
         }
     }

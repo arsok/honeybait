@@ -10,7 +10,7 @@ private func consoleUID() -> uid_t? {
     guard SCDynamicStoreCopyConsoleUser(nil, &uid, nil) != nil, uid != 0 else { return nil }
     return uid
 }
-// XPC methods, the lease watchdog and invalidation share this private queue.
+/// XPC methods, the lease watchdog and invalidation share this private queue.
 private final class Session: NSObject, MonitorChannel, @unchecked Sendable {
     let queue = DispatchQueue(label: "com.qbutton.honeybait.session")
     let configuration: Configuration, uid: uid_t, clientPID: Int32
@@ -73,7 +73,6 @@ private final class Session: NSObject, MonitorChannel, @unchecked Sendable {
                 self.inbox.watch(keys, probe: probe)
                 if let native = self.native { native.update(keys) }
                 else if self.logger == nil {
-                    self.started = .now()
                     if cfg.experimental { self.logger = LoggerSource(uid: self.uid, inbox: self.inbox) }
                     else { self.native = NativeSource(uid: self.uid, keys: keys, inbox: self.inbox) }
                 }

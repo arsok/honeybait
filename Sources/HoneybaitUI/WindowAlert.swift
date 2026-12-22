@@ -212,7 +212,7 @@ private struct WindowAlertPanel: View {
         HStack(spacing: 10) {
             if let cancel = alert.cancel {
                 Button { answer(false) } label: { Text(cancel).frame(maxWidth: .infinity) }
-                    .modifier(GlassActionStyle(prominent: false, solid: true))
+                    .modifier(GlassActionStyle(solid: true))
                     .keyboardShortcut(.cancelAction)
             }
             if let action = alert.action {
@@ -223,6 +223,37 @@ private struct WindowAlertPanel: View {
             }
         }
         .controlSize(.regular)
+        .background {
+            if alert.cancel == nil {
+                EscapeKey { answer(false) }.allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+/// Closes a one-button alert on Escape: a SwiftUI button takes one shortcut, and Return has it.
+private struct EscapeKey: NSViewRepresentable {
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> Catcher {
+        let view = Catcher()
+        view.action = action
+        return view
+    }
+    func updateNSView(_ view: Catcher, context: Context) {
+        view.action = action
+    }
+
+    final class Catcher: NSView {
+        var action: () -> Void = {}
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            guard event.charactersIgnoringModifiers == "\u{1b}",
+                  event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
+            else { return super.performKeyEquivalent(with: event) }
+            action()
+            return true
+        }
     }
 }
 
@@ -237,7 +268,7 @@ private struct ProgressRow: View {
                 ProgressView().progressViewStyle(.linear)
             }
             Button { progress.cancel() } label: { Text("Cancel").frame(maxWidth: .infinity) }
-                .modifier(GlassActionStyle(prominent: false, solid: true))
+                .modifier(GlassActionStyle(solid: true))
                 .keyboardShortcut(.cancelAction)
                 .disabled(progress.installing)
                 .controlSize(.regular)

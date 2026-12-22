@@ -1,4 +1,3 @@
-#define _GNU_SOURCE
 #include "FileSafety.h"
 #include <ctype.h>
 #include <errno.h>
@@ -8,9 +7,6 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#ifdef __linux__
-#include <linux/fs.h>
-#endif
 
 static int valid_leaf(const char *s) {
     return s && *s && strcmp(s, ".") && strcmp(s, "..") && !strchr(s, '/');
@@ -24,6 +20,10 @@ static int stage_name(const char *id, char out[64]) {
     snprintf(out, 64, ".honeybait-%s", id);
     return 0;
 }
+static honeybait_identity identity_of(const struct stat *st) {
+    return (honeybait_identity){.inode=st->st_ino, .seconds=st->st_birthtimespec.tv_sec,
+                                .nanos=st->st_birthtimespec.tv_nsec, .owner=st->st_uid};
+}
 static int dirfd_for(const char *path) {
     return open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 }
@@ -31,17 +31,7 @@ static int inspect(int dir, const char *leaf, honeybait_identity *out) {
     struct stat st;
     if (fstatat(dir, leaf, &st, AT_SYMLINK_NOFOLLOW)) return errno;
     if (!S_ISREG(st.st_mode)) return S_ISLNK(st.st_mode) ? ELOOP : EINVAL;
-    *out = (honeybait_identity){.inode=st.st_ino, .owner=st.st_uid};
-#ifdef __APPLE__
-    out->seconds = st.st_birthtimespec.tv_sec;
-    out->nanos = st.st_birthtimespec.tv_nsec;
-#else
-    struct statx sx;
-    if (!statx(dir, leaf, AT_SYMLINK_NOFOLLOW, STATX_BTIME, &sx) && (sx.stx_mask & STATX_BTIME)) {
-        out->seconds = sx.stx_btime.tv_sec;
-        out->nanos = sx.stx_btime.tv_nsec;
-    }
-#endif
+    *out = identity_of(&st);
     return 0;
 }
 int honeybait_same(honeybait_identity a, honeybait_identity b) {
@@ -66,11 +56,7 @@ static int workspace(int dir, const char *name, int create) {
     return fd;
 }
 static int move_exclusive(int src, const char *from, int dst, const char *to) {
-#ifdef __APPLE__
     return renameatx_np(src, from, dst, to, RENAME_EXCL);
-#else
-    return renameat2(src, from, dst, to, RENAME_NOREPLACE);
-#endif
 }
 static int sync_directory(int fd) {
     if (fsync(fd) && errno != EINVAL && errno != ENOTSUP) return errno;
@@ -89,17 +75,7 @@ int honeybait_read_regular(const char *directory, const char *name, void *buffer
     if (!e && !S_ISREG(st.st_mode)) e = EINVAL;
     if (!e && (uint64_t)st.st_size > (uint64_t)capacity) e = EFBIG;
     if (!e) {
-        *out = (honeybait_identity){.inode=st.st_ino, .owner=st.st_uid};
-#ifdef __APPLE__
-        out->seconds = st.st_birthtimespec.tv_sec;
-        out->nanos = st.st_birthtimespec.tv_nsec;
-#else
-        struct statx sx;
-        if (!statx(fd, "", AT_EMPTY_PATH, STATX_BTIME, &sx) && (sx.stx_mask & STATX_BTIME)) {
-            out->seconds = sx.stx_btime.tv_sec;
-            out->nanos = sx.stx_btime.tv_nsec;
-        }
-#endif
+        *out = identity_of(&st);
         *mode = (uint32_t)(st.st_mode & 07777);
         *links = (uint32_t)st.st_nlink;
         size_t pos = 0;

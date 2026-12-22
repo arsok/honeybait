@@ -90,7 +90,7 @@ public struct OpenRecord: Codable, Sendable {
 public enum Category: String, Codable, Hashable, Sendable {
     case unexpected = "Unexpected open", trusted = "Trusted process", background = "System process"
     case removed = "Honeypot removed", replaced = "Honeypot replaced"
-    /// The database stores the raw values, so keep them as they are. Activity shows these names.
+    /// Activity shows these names; the database stores the raw values.
     public var displayName: String {
         switch self {
         case .unexpected: return "Unexpected access"

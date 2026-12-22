@@ -1,7 +1,6 @@
 import SwiftUI
 import AppKit
 @preconcurrency import UserNotifications
-import HoneybaitIPC
 import HoneybaitCore
 
 public enum HoneybaitUIRuntime {
@@ -108,6 +107,10 @@ private struct HoneybaitApplication: App {
     /// Observing AppModel here rebuilds the commands on every change, and the menus flicker.
     @StateObject var menu = AppModel.shared.menu
     private var model: AppModel { AppModel.shared }
+    private func openPage(_ section: SectionName) {
+        model.navigate(section)
+        model.raiseWindow?()
+    }
     var body: some Scene {
         Window("honeybait", id: "main") {
             RootView(model: model)
@@ -126,14 +129,14 @@ private struct HoneybaitApplication: App {
             .commands {
                 // macOS hides menu icons unless the item asks for .titleAndIcon.
                 CommandGroup(replacing: .appInfo) {
-                    Button { model.navigate(.about); model.raiseWindow?() } label: {
+                    Button { openPage(.about) } label: {
                         Label("About", systemImage: "info.circle")
                     }
                     .labelStyle(.titleAndIcon)
                 }
                 // ⌘, opens Honeypots: honeybait has no Settings window.
                 CommandGroup(replacing: .appSettings) {
-                    Button("Honeypots") { model.navigate(.pots); model.raiseWindow?() }
+                    Button("Honeypots") { openPage(.pots) }
                         .keyboardShortcut(",", modifiers: .command)
                         .disabled(!menu.honeypotsEnabled)
                     Button("Check for Updates…") { AppUpdater.shared.checkNow() }
@@ -142,16 +145,16 @@ private struct HoneybaitApplication: App {
                 CommandGroup(after: .windowSize) {
                     Divider()
                     if menu.workspaceShown {
-                        Button("Activity") { model.navigate(.activity); model.raiseWindow?() }
+                        Button("Activity") { openPage(.activity) }
                             .keyboardShortcut("1", modifiers: .command)
-                        Button("Honeypots") { model.navigate(.pots); model.raiseWindow?() }
+                        Button("Honeypots") { openPage(.pots) }
                             .keyboardShortcut("2", modifiers: .command)
-                        Button("About") { model.navigate(.about); model.raiseWindow?() }
+                        Button("About") { openPage(.about) }
                             .keyboardShortcut("3", modifiers: .command)
                     } else {
-                        Button("Setup") { model.navigate(.activity); model.raiseWindow?() }
+                        Button("Setup") { openPage(.activity) }
                             .keyboardShortcut("1", modifiers: .command)
-                        Button("About") { model.navigate(.about); model.raiseWindow?() }
+                        Button("About") { openPage(.about) }
                             .keyboardShortcut("2", modifiers: .command)
                     }
                 }

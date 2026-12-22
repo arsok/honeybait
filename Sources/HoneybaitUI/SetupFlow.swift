@@ -63,17 +63,11 @@ enum SetupAction: Equatable {
         }
     }
 
-    static func next(background: ServiceStatus, complete: Bool,
-                     busy: Bool, paused: Bool = false) -> Self? {
+    static func next(background: ServiceStatus, complete: Bool, busy: Bool, paused: Bool) -> Self? {
         guard !busy, background != .checking else { return nil }
-        if background != .granted {
-            return .enableService
-        }
-        if !complete {
-            if paused { return .resumeSetup }
-            return .allowAccess
-        }
-        return nil
+        if background != .granted { return .enableService }
+        if complete { return nil }
+        return paused ? .resumeSetup : .allowAccess
     }
 }
 

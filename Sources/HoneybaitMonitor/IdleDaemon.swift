@@ -1,6 +1,6 @@
 import Foundation
 
-// Exits after the last session closes and keeps the launchd job: launchd starts it again on the next connection.
+/// Exits after the last session closes and keeps the launchd job: launchd starts it again on the next connection.
 final class IdleDaemon: @unchecked Sendable {
     private let lock = NSLock()
     private var leases = Set<UUID>(), generation: UInt64 = 0

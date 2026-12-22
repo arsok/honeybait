@@ -64,7 +64,7 @@ struct ActivityHeaderEdges: NSViewRepresentable {
                 guard let self else { return }
                 self.scheduled = false
                 guard let root = self.window?.contentView, !self.bounds.isEmpty else { return }
-                if self.header?.window !== self.window || self.header == nil {
+                if self.header?.window !== self.window {
                     self.detach()
                     guard let header = self.activityHeader(in: root), let table = header.tableView else { return }
                     self.header = header

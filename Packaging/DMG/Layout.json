@@ -1,0 +1,16 @@
+{
+  "title": "honeybait",
+  "icon": "Packaging/honeybait.icns",
+  "background": "Packaging/DMG/WindowBackground.png",
+  "format": "UDZO",
+  "window": {
+    "position": { "x": 400, "y": 300 },
+    "size": { "width": 660, "height": 428 }
+  },
+  "icon-size": 128,
+  "text-size": 13,
+  "contents": [
+    { "x": 170, "y": 190, "type": "file", "path": "dist/honeybait.app" },
+    { "x": 490, "y": 190, "type": "link", "path": "/Applications" }
+  ]
+}

@@ -253,7 +253,8 @@ import HoneybaitIPC
             if ready { warningArea }
             pages
         }
-        .frame(minWidth: 1000, maxWidth: .infinity, minHeight: 500, maxHeight: .infinity)
+        .frame(minWidth: HoneybaitWindow.minimumSize.width, maxWidth: .infinity,
+               minHeight: HoneybaitWindow.minimumSize.height, maxHeight: .infinity)
         .modifier(WindowAlertLayer(alerts: alerts))
         .accessibilityIdentifier("honeybait.mainWorkspace")
         .honeyWindowSurface(onWindowChange: addSheet.attach)
@@ -430,7 +431,6 @@ import HoneybaitIPC
         revealedPot = id
         model.navigate(.pots)
     }
-
 }
 
 /// `animated: false` switches a page inside one that is already fading, so two fades never multiply.

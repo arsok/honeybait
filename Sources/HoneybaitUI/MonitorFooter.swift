@@ -1,7 +1,6 @@
 import SwiftUI
 import AppKit
 import HoneybaitCore
-import HoneybaitIPC
 
 struct MonitorControl: View {
     @ObservedObject var model: AppModel
@@ -9,15 +8,14 @@ struct MonitorControl: View {
         MonitorFooter(presentation: model.monitorPresentation, setupState: model.monitoringSetupState,
                       pendingTitle: model.monitorPendingTitle) {
             // Ignore repeats while a change is pending. The button keeps its look.
-            guard !model.changingPause, !model.resumeChecking, !model.retrying,
+            guard model.canNavigate, !model.changingPause, !model.resumeChecking, !model.retrying,
                   !model.initialCheck else { return }
-            guard model.canNavigate else { return }
             model.togglePause()
         }.equatable()
     }
 }
 
-// Equatable, so polling and unrelated updates never rebuild the button or swap its style.
+/// Equatable, so polling and unrelated updates never rebuild the button or swap its style.
 struct MonitorFooter: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let presentation: MonitorFooterPresentation
@@ -101,7 +99,7 @@ struct MonitorFooter: View, Equatable {
                         .frame(width: 88, alignment: .center)
                         .animation(reduceMotion ? nil : LiquidMotion.text, value: actionTitle)
                     }
-                    .modifier(GlassActionStyle(prominent: false))
+                    .modifier(GlassActionStyle())
                     .controlSize(.large)
                     .liquidLift(actionTitle)
                     .disabled(!presentation.enabled)

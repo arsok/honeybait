@@ -3,12 +3,11 @@ import SwiftUI
 
 /// An interrupted spring keeps its velocity.
 enum LiquidMotion {
-    static let liftOn = Animation.interpolatingSpring(mass: 1.36, stiffness: 568, damping: 39.7)
-    static let liftOff = Animation.interpolatingSpring(mass: 2.0, stiffness: 460, damping: 21.8)
-    static let pressedSizeIncrease: CGFloat = 4
-    /// liftOn and liftOff as Spring values, for keyframes.
     static let liftOnSpring = Spring(mass: 1.36, stiffness: 568, damping: 39.7)
     static let liftOffSpring = Spring(mass: 2.0, stiffness: 460, damping: 21.8)
+    static let liftOn = Animation.interpolatingSpring(liftOnSpring)
+    static let liftOff = Animation.interpolatingSpring(liftOffSpring)
+    static let pressedSizeIncrease: CGFloat = 4
     static let lens = Animation.spring(response: 0.444, dampingFraction: 0.74)
     static let surface = Animation.smooth(duration: 0.34)
     static let quick = Animation.smooth(duration: 0.22)

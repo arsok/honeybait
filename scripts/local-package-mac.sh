@@ -31,8 +31,14 @@ require_gui_quit
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
 sdk_version="$(xcrun --sdk macosx --show-sdk-version)"
 if (( ${sdk_version%%.*} < 26 )); then echo "Found SDK $sdk_version; macOS SDK 26 or newer is required." >&2; exit 69; fi
-# Only --release (profile checks) and --notarize (result checks) use Python.
-python="/usr/bin/python3"
+# --release, --notarize and --dmg run Python; dmgbuild (--dmg) needs 3.11 or newer.
+python="$(command -v python3 || true)"
+if (( dmg )) || [[ "$mode" == native || -n "$notary" ]]; then
+  if [[ -z "$python" ]] || ! "$python" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+    echo "This build needs Python 3.11 or newer as python3, for example from Homebrew: brew install python" >&2
+    exit 69
+  fi
+fi
 app_id="${HONEYBAIT_BUNDLE_ID:-com.qbutton.honeybait}"
 team="${HONEYBAIT_TEAM_ID:-}"
 mkdir -p dist
@@ -269,10 +275,13 @@ fi
 echo "dist/honeybait.app ($mode; SDK $sdk_version)"
 if [[ -n "$notary" ]]; then ditto -c -k --keepParent dist/honeybait.app "$stage/honeybait.zip"; mv "$stage/honeybait.zip" dist/honeybait.zip; fi
 if (( dmg )); then
-  mkdir "$stage/dmg"
-  ditto dist/honeybait.app "$stage/dmg/honeybait.app"
-  ln -s /Applications "$stage/dmg/Applications"
-  hdiutil create -quiet -volname honeybait -srcfolder "$stage/dmg" -format UDZO "$stage/honeybait.dmg"
+  "$python" -I -m venv "$stage/dmgbuild"
+  "$stage/dmgbuild/bin/python" -I -m pip install --quiet --disable-pip-version-check \
+    --only-binary :all: dmgbuild==2.0.0 ds-store==1.3.4 mac-alias==2.2.4
+  # dmgbuild reads Layout.json in appdmg's format, with paths from the repository root.
+  # Its window height includes the title bar, so the 440 pt WindowBackground.png leaves no edge;
+  # the icons sit on either side of the chevron in that image.
+  "$stage/dmgbuild/bin/python" -I -m dmgbuild -s Packaging/DMG/Layout.json honeybait "$stage/honeybait.dmg"
   if [[ -n "$notary" ]]; then
     # A signed, notarized and stapled image opens without a Gatekeeper prompt, offline too.
     codesign --force --timestamp --sign "$identity" "$stage/honeybait.dmg"

@@ -5,7 +5,7 @@ import os
 
 /// Runs as the logged-in user, since the root helper has no call that reads paths.
 enum SystemSignatures {
-    private static let log = Logger(subsystem: "honeybait", category: "system-readers")
+    private static let log = Logger(subsystem: "com.qbutton.honeybait", category: "Signatures")
     private static let metadata = "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/"
     /// Apple binaries that open files as a side effect of browsing, indexing or previewing.
     static let readers = [
@@ -27,20 +27,9 @@ enum SystemSignatures {
             let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
             var found = false
-            for architecture in [nil, "arm64e", "arm64", "x86_64"] as [String?] {
-                var attributes: [String: Any] = [:]
-                if let architecture { attributes[kSecCodeAttributeArchitecture as String] = architecture }
-                var code: SecStaticCode?, info: CFDictionary?
-                guard SecStaticCodeCreateWithPathAndAttributes(url as CFURL, [], attributes as CFDictionary, &code) == errSecSuccess,
-                      let code, SecStaticCodeCheckValidity(code, [], apple) == errSecSuccess,
-                      SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-                      let values = info as? [String: Any], let signer = values[kSecCodeInfoIdentifier as String] as? String
-                else { continue }
-                var hashes = [Data]()
-                if let unique = values[kSecCodeInfoUnique as String] as? Data { hashes.append(unique) }
-                if let all = values[kSecCodeInfoCdHashes as String] as? [Data] { hashes += all }
-                for hash in hashes where hash.count >= 20 {
-                    let hex = hash.prefix(20).map { String(format: "%02x", $0) }.joined()
+            for values in signedSlices(of: url, flags: [], requirement: apple) {
+                guard let signer = values[kSecCodeInfoIdentifier as String] as? String else { continue }
+                for hex in cdhashes(values) {
                     for spelling in Set([path, url.path]) {
                         identities.insert(SystemIdentity(executable: spelling, signingID: signer, cdhash: hex))
                         found = true
@@ -73,26 +62,37 @@ enum SystemSignatures {
               let requirement else { return false }
         let url = URL(fileURLWithPath: origin.executable)
         let flags = SecCSFlags(rawValue: kSecCSDoNotValidateExecutable | kSecCSDoNotValidateResources)
-        for architecture in [nil, "arm64e", "arm64", "x86_64"] as [String?] {
+        for values in signedSlices(of: url, flags: flags, requirement: requirement) {
+            guard values[kSecCodeInfoIdentifier as String] as? String == origin.signingID else { continue }
+            let team = values[kSecCodeInfoTeamIdentifier as String] as? String ?? ""
+            guard team == origin.teamID else { continue }
+            if cdhashes(values).contains(origin.cdhash) { return true }
+        }
+        log.notice("Signature of a trusted app's new build was not confirmed: \(origin.executable, privacy: .public)")
+        return false
+    }
+
+    /// Yields the signing information of each slice that meets `requirement`, one slice at a time.
+    private static func signedSlices(of url: URL, flags: SecCSFlags,
+                                     requirement: SecRequirement) -> some Sequence<[String: Any]> {
+        let architectures: [String?] = [nil, "arm64e", "arm64", "x86_64"]
+        return architectures.lazy.compactMap { architecture -> [String: Any]? in
             var attributes: [String: Any] = [:]
             if let architecture { attributes[kSecCodeAttributeArchitecture as String] = architecture }
             var code: SecStaticCode?, info: CFDictionary?
             guard SecStaticCodeCreateWithPathAndAttributes(url as CFURL, [], attributes as CFDictionary, &code) == errSecSuccess,
                   let code, SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess,
-                  SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-                  let values = info as? [String: Any],
-                  values[kSecCodeInfoIdentifier as String] as? String == origin.signingID
-            else { continue }
-            let team = values[kSecCodeInfoTeamIdentifier as String] as? String ?? ""
-            guard team == origin.teamID else { continue }
-            var hashes = [Data]()
-            if let unique = values[kSecCodeInfoUnique as String] as? Data { hashes.append(unique) }
-            if let all = values[kSecCodeInfoCdHashes as String] as? [Data] { hashes += all }
-            for hash in hashes where hash.count >= 20 {
-                if hash.prefix(20).map({ String(format: "%02x", $0) }).joined() == origin.cdhash { return true }
-            }
+                  SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess
+            else { return nil }
+            return info as? [String: Any]
         }
-        log.notice("Signature of a trusted app's new build was not confirmed: \(origin.executable, privacy: .public)")
-        return false
+    }
+
+    /// Cuts each hash to 20 bytes, the length the kernel reports.
+    private static func cdhashes(_ values: [String: Any]) -> [String] {
+        var hashes = [Data]()
+        if let unique = values[kSecCodeInfoUnique as String] as? Data { hashes.append(unique) }
+        if let all = values[kSecCodeInfoCdHashes as String] as? [Data] { hashes += all }
+        return hashes.filter { $0.count >= 20 }.map { hash in hash.prefix(20).map { String(format: "%02x", $0) }.joined() }
     }
 }

@@ -5,7 +5,7 @@ import HoneybaitIPC
 
 #if DEBUG
 
-// A fresh model, without starting the delegate, database or background service.
+/// A fresh model, without starting the delegate, database or background service.
 @MainActor private struct HoneybaitPreview: View {
     @StateObject private var model: AppModel
 

@@ -15,9 +15,9 @@ public struct ActivityPresentation: Equatable, Sendable {
         } else if !currentExists {
             clear()
         } else if !inspector {
+            // A table layout pass sends a transient nil as the inspector opens, so an open inspector keeps its row.
             selected = nil
         }
-        // A table layout pass sends a transient nil as the inspector opens, so an open inspector keeps its row.
     }
 
     public mutating func reveal(_ id: String) {

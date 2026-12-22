@@ -1,11 +1,7 @@
 import Foundation
 import XCTest
 @testable import HoneybaitCore
-#if canImport(Darwin)
 import Darwin
-#else
-import Glibc
-#endif
 
 private struct Source {
     var pid: Int32 = 50

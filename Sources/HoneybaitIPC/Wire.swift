@@ -13,8 +13,8 @@ public struct Configuration: Sendable {
     public let mode: String, mach: String, appID: String, build: String, team: String
     public let adHoc: Bool
     public var experimental: Bool { mode == "experimental" }
-    public var provider: String { experimental ? "eslogger (experimental)" : "Endpoint Security" }
-    public init(bundle: Bundle = .main) {
+    public init() {
+        let bundle = Bundle.main
         func field(_ key: String) -> String { bundle.object(forInfoDictionaryKey: key) as? String ?? "" }
         adHoc = bundle.object(forInfoDictionaryKey: "HoneybaitLocalAdHoc") as? Bool ?? false
         mode = field("HoneybaitProvider"); mach = field("HoneybaitMachService"); appID = field("HoneybaitAppID")

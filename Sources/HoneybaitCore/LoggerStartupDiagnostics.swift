@@ -1,6 +1,6 @@
 import Foundation
 
-// Diagnose startup without printing raw event records or any file paths.
+/// Diagnoses startup without printing raw event records or any file paths.
 public enum LoggerStartupDiagnostics {
     public static func isAccessDenial(_ message: String) -> Bool {
         let text = message.lowercased()

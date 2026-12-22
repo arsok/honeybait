@@ -14,6 +14,8 @@ enum HoneyAppearance {
     /// Solid fills for Reduce Transparency and Increase Contrast.
     static let prominentSolid = Color(.sRGB, red: 31 / 255, green: 104 / 255, blue: 110 / 255, opacity: 1)
     static let standardSolid = Color(.sRGB, red: 45 / 255, green: 66 / 255, blue: 69 / 255, opacity: 1)
+    /// Lightens with the alert panel under it, so a secondary alert button keeps one contrast on any desktop.
+    static let standardWash = Color(.sRGB, red: 65 / 255, green: 198 / 255, blue: 206 / 255, opacity: 0.155)
     static let calloutFill = Color.primary.opacity(0.06)
     static let calloutEdge = Color.primary.opacity(0.09)
 }
@@ -205,11 +207,9 @@ private struct GlassCapsuleButton: View {
         default: return 12
         }
     }
-    private var labelFont: Font {
-        Font.body.weight(.medium)
-    }
     private var accessible: Bool { reduceTransparency || contrast == .increased }
     private var filled: Bool { solid || accessible }
+    private var standardFill: Color { accessible ? HoneyAppearance.standardSolid : HoneyAppearance.standardWash }
     private var pressed: Bool { configuration.isPressed && enabled }
     private var hovering: Bool { pointer != nil && enabled }
 
@@ -237,7 +237,7 @@ private struct GlassCapsuleButton: View {
     var body: some View {
         let shape = Capsule()
         configuration.label
-            .font(labelFont)
+            .font(.body.weight(.medium))
             .foregroundStyle(ink)
             .lineLimit(1)
             .padding(.horizontal, horizontalPadding)
@@ -261,7 +261,7 @@ private struct GlassCapsuleButton: View {
 
     @ViewBuilder private func surface(_ shape: Capsule) -> some View {
         if filled {
-            shape.fill(prominent && enabled ? HoneyAppearance.prominentSolid : HoneyAppearance.standardSolid)
+            shape.fill(prominent && enabled ? HoneyAppearance.prominentSolid : standardFill)
         } else {
             let shown = pageShown && appeared
             Color.clear

@@ -7,9 +7,10 @@ let root = source.deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent()
 let script = root.appendingPathComponent("scripts/local-package-mac.sh")
 
-func fail(_ message: String, status: Int32 = 78) -> Never {
+/// Exits with EX_CONFIG.
+func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data((message + "\n").utf8))
-    exit(status)
+    exit(78)
 }
 
 guard FileManager.default.fileExists(atPath: script.path),

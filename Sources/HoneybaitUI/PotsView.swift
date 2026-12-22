@@ -421,7 +421,7 @@ struct AddSheet: View {
                     .accessibilityHidden(!working)
                 Spacer(minLength: 0)
                 Button { dismiss() } label: { Text("Cancel").frame(minWidth: Self.buttonLabelWidth) }
-                    .modifier(GlassActionStyle(prominent: false))
+                    .modifier(GlassActionStyle())
                     .keyboardShortcut(.cancelAction)
                     .disabled(working)
                 Button(action: create) { Text("Create").frame(minWidth: Self.buttonLabelWidth) }

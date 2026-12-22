@@ -1,11 +1,7 @@
 import Foundation
 import XCTest
 @testable import HoneybaitCore
-#if canImport(Darwin)
 import Darwin
-#else
-import Glibc
-#endif
 
 final class ReadinessAndDecoysTests: XCTestCase, @unchecked Sendable {
     func testShortPipeReadWhileWriterRemainsOpen() throws {

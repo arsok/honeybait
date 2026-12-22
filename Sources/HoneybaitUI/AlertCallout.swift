@@ -1,9 +1,8 @@
 import SwiftUI
 import AppKit
 import HoneybaitCore
-import HoneybaitIPC
 
-// A fixed-height band, so the content moves by the same offset for every message and window width.
+/// A fixed-height band, so the content moves by the same offset for every message and window width.
 struct UnexpectedAccessWarning: View {
     let event: Activity
     let waiting: Int
@@ -44,7 +43,7 @@ struct UnexpectedAccessWarning: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
                 Button("Dismiss", action: dismiss)
-                    .modifier(GlassActionStyle(prominent: false))
+                    .modifier(GlassActionStyle())
                 Button("View Event", action: review)
                     .modifier(GlassActionStyle(prominent: true))
             }
@@ -59,8 +58,7 @@ struct UnexpectedAccessWarning: View {
         // Offset only: glass under a fading or scaling parent turns milky and blurs its labels.
         .offset(y: settled ? 0 : -6)
         .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
+        .padding(.vertical, 8)
         .frame(height: Self.bandHeight)
         .onAppear {
             if reduceMotion { shown = true }
@@ -70,8 +68,8 @@ struct UnexpectedAccessWarning: View {
         .accessibilityIdentifier("honeybait.unexpectedAccessWarning")
     }
 
-    // Only the lips below the card show, because its fill is translucent.
-    // Plain fills, so fading them never touches the glass.
+    /// Only the lips below the card show, because its fill is translucent.
+    /// Plain fills, so fading them never touches the glass.
     private func waitingStack(_ shape: RoundedRectangle) -> some View {
         let depth = min(waiting, 2)
         return ZStack(alignment: .top) {

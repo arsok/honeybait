@@ -1,9 +1,5 @@
 import Foundation
-#if canImport(Darwin)
 import Darwin
-#else
-import Glibc
-#endif
 
 /// Returns after one successful read, including a short read from a live pipe.
 public enum PipeChunks {
@@ -12,11 +8,7 @@ public enum PipeChunks {
         var bytes = [UInt8](repeating: 0, count: limit)
         while true {
             let count = bytes.withUnsafeMutableBytes { buffer in
-                #if canImport(Darwin)
                 Darwin.read(fd, buffer.baseAddress, buffer.count)
-                #else
-                Glibc.read(fd, buffer.baseAddress, buffer.count)
-                #endif
             }
             if count > 0 { return Data(bytes.prefix(count)) }
             if count == 0 { return nil }

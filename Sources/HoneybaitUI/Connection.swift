@@ -18,7 +18,7 @@ struct ServiceUpdate: Sendable {
     var phase: Phase
     var note: String
 }
-// Caches signature checks per run. The XPC connection still enforces the helper's exact signature.
+/// Caches signature checks per run. The XPC connection still enforces the helper's exact signature.
 actor RegistrationReader {
     private var expected: String?
     func status(mach: String) -> ServiceStatus {
@@ -64,7 +64,7 @@ actor Connection {
               let reply = try? await send(request) else { return false }
         return reply.version == Request.protocolVersion && reply.successor == successor
     }
-    func poll(_ request: Request, retry: Bool, reconnect: Bool = false) async -> ServiceUpdate {
+    func poll(_ request: Request, retry: Bool, reconnect: Bool) async -> ServiceUpdate {
         if retry || reconnect { disconnect() }
         let status = await registration.status(mach: config.mach)
         var update = ServiceUpdate(status: status, phase: .connecting, note: "Checking monitoring access…")

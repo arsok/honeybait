@@ -87,13 +87,8 @@ stage=$(/usr/bin/mktemp -d "$base/.$label.XXXXXXXX")
 if [[ $action == install ]]; then
   [[ $client =~ ^[0-9a-f]{40}$ ]]
   /bin/mkdir -m 755 "$stage/new"
-  # The input is user-owned; copy to private root staging, reject links and
-  # validate the exact signed code before it ever becomes a launch target.
-  # No quarantine, extended attributes or resource forks (man ditto:
-  # --noextattr requires --norsrc; --noqtn drops quarantine information). A
-  # downloaded app's quarantine flag made Gatekeeper block this root copy on
-  # every launch, although it is the same code (cdhash below) the person
-  # already approved with Open Anyway.
+  # The source is user-owned: copy it into root staging, reject links and check the exact signed code before launchd runs it.
+  # --noqtn keeps Gatekeeper from blocking the root copy of code the user already allowed. --noextattr needs --norsrc.
   /usr/bin/ditto --norsrc --noextattr --noacl --noqtn "$source" "$stage/new/honeybait.app"
   bundle="$stage/new/honeybait.app"
   [[ -d "$bundle" && ! -L "$bundle" ]]
@@ -138,7 +133,6 @@ if [[ $action == install ]]; then
   /bin/launchctl enable "$job"
   /bin/launchctl bootstrap system "$plist"
   /bin/launchctl print "$job" >/dev/null
-
 fi
 committed=1
 """#

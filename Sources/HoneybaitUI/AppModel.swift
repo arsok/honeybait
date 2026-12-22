@@ -153,12 +153,9 @@ enum SectionName: String, CaseIterable, Identifiable {
     var canUseApp: Bool { setupVerified || verifiedPause }
     /// A verified setup stays navigable while the monitor pauses, resumes or reconnects.
     var canNavigate: Bool {
-        guard !awaitingAccessReturn else { return false }
-        guard background == .granted, fda != .denied, !serviceConnectionFailed else { return false }
-        return canUseApp || (hasVerifiedSetup && background == .granted && !serviceConnectionFailed &&
-                      (changingPause || resumeChecking || phase == .connecting || phase.live))
+        guard !awaitingAccessReturn, background == .granted, fda != .denied, !serviceConnectionFailed else { return false }
+        return canUseApp || (hasVerifiedSetup && (changingPause || resumeChecking || phase == .connecting || phase.live))
     }
-    var needsSetup: Bool { !canNavigate }
     var monitoringSetupState: MonitoringSetupState {
         MonitoringSetupState.resolve(initial: initialCheck || checkingStatus,
             verified: setupVerified, pausedVerified: verifiedPause,

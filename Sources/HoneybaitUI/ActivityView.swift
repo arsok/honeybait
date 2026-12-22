@@ -18,6 +18,7 @@ extension HoneybaitCore.Category {
         }
     }
 }
+
 struct ActivityView: View {
     @ObservedObject var model: AppModel
     @Binding var sort: [KeyPathComparator<Activity>]
@@ -434,14 +435,11 @@ struct ActivityInspector: View {
     private func isTrusted(_ key: String) -> Bool {
         model.data.rules.contains { $0.id == key }
     }
-    private func storedKeys(_ origin: Origin) -> [String] {
-        [origin.ruleKey].compactMap { $0 }.filter(isTrusted)
-    }
-    private func flipTrust(_ e: Activity, on: Bool, keys: [String]) {
-        guard e.origin.ruleKey != nil, model.chosen?.id == e.id, model.canEditLocalRecords else { return }
+    private func flipTrust(_ e: Activity, on: Bool) {
+        guard let key = e.origin.ruleKey, model.chosen?.id == e.id, model.canEditLocalRecords else { return }
         pending = PendingTrust(event: e.id, trusted: !on)
         if !on { confirmTrust(e) }
-        else { model.mutate(.records) { store in for key in keys { try await store.revoke(key) } } }
+        else { model.mutate(.records) { try await $0.revoke(key) } }
     }
     private func confirmTrust(_ e: Activity) {
         confirmingTrust = true
@@ -457,8 +455,7 @@ struct ActivityInspector: View {
     /// The text states the stored rule, so it changes when the store saves or removes the trust, never while the confirmation is open.
     private func trustRow(_ e: Activity) -> some View {
         let key = e.origin.ruleKey
-        let keys = storedKeys(e.origin)
-        let stored = !keys.isEmpty
+        let stored = key.map(isTrusted) ?? false
         let on = pending.flatMap { $0.event == e.id ? $0.trusted : nil } ?? stored
         let detail = stored ? TrustWording.on : TrustWording.off
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -475,7 +472,7 @@ struct ActivityInspector: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             // Without a reported path (too long for the event) there is nothing to trust.
-            LiquidSwitch(title: "Trust process", isOn: on) { flipTrust(e, on: on, keys: keys) }
+            LiquidSwitch(title: "Trust process", isOn: on) { flipTrust(e, on: on) }
                 .disabled(key == nil || !model.canEditLocalRecords)
                 .accessibilityIdentifier("honeybait.trustToggle")
         }
