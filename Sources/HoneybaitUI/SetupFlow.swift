@@ -50,6 +50,11 @@ enum NotificationStatus: Equatable, Sendable {
     }
 }
 
+/// Lists the failures that send the window to setup. An alert reports each one once.
+enum SetupProblem: Equatable {
+    case startup, unverified, silent, monitor
+}
+
 /// Notifications come after setup: the app asks for them once monitoring works.
 enum SetupAction: Equatable {
     case enableService, resumeSetup, allowAccess, retryMonitoring
@@ -82,12 +87,12 @@ enum AccessRefreshPolicy {
 }
 
 /// After a verified setup, one lost reply is a reconnect: the provider's session can end while the app is in the background.
-/// For startWindow seconds after an install, a missing reply keeps Checking…: launchd's first start can outlast one 5 s request.
+/// For startWindow seconds after a launch or an install, a missing reply keeps Checking…: launchd's first start can outlast one 5 s request.
 enum ConnectionMissPolicy {
-    static let startWindow: Double = 30
+    static let startWindow: Double = 60
     static func tolerate(previouslyVerified: Bool, starting: Bool, registered: Bool, paused: Bool,
                          replied: Bool, misses: Int) -> Bool {
-        registered && !paused && !replied && (starting || (previouslyVerified && misses == 0))
+        registered && !replied && (starting || (!paused && previouslyVerified && misses == 0))
     }
 }
 

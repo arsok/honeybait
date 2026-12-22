@@ -78,15 +78,13 @@ private final class Session: NSObject, MonitorChannel, @unchecked Sendable {
                 }
                 self.revision = q.revision
             }
-            var pinned: String?
-            if let successor = q.successor, (try? cfg.pinClient(successor)) != nil { pinned = successor }
+            if let successor = q.successor { try? cfg.pinClient(successor) }
             var response = self.inbox.drain(build: cfg.build, revision: q.revision, externalLost: self.native?.losses ?? 0, ack: q.acknowledgement)
             if response.phase == .connecting && self.started + .seconds(10) < .now() {
                 self.logger?.stop()
                 self.inbox.state(.unavailable, .unknown, "No supported open event arrived within 10 seconds. Monitoring is unverified.")
                 response = self.inbox.drain(build: cfg.build, revision: q.revision, externalLost: 0, ack: q.acknowledgement)
             }
-            response.successor = pinned
             result.call((try? JSONEncoder().encode(response)) ?? Data())
         }
     }

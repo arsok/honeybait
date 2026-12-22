@@ -13,6 +13,7 @@ import HoneybaitIPC
     @State private var tableSort = [KeyPathComparator(\Activity.time, order: .reverse)]
     @State private var revealedWorkspace = false
     @State private var showedAccessStep = false
+    @State private var setupAlert: UUID?
     /// Set when setup showed a step to act on, so its verified state stays on screen before the hand-off.
     @State private var setupNeeded = false
     /// Kept while About shows, so the workspace fades out and back as one piece.
@@ -20,9 +21,13 @@ import HoneybaitIPC
     private var verifiedReady: Bool { model.canNavigate && !model.initialCheck }
     /// Shows setup only if access is still missing this long into a quiet re-check.
     private static let recheckGrace: Duration = .seconds(8)
-    private struct GateKey: Equatable { let ready: Bool; let removed: Bool }
+    private struct GateKey: Equatable { let ready: Bool; let atOnce: Bool; let starting: Bool }
+    /// The model's start window limits this wait.
+    private var serviceStarting: Bool { model.initialCheck && !model.serviceConnected }
     /// Nothing is left to re-check, so setup shows without the grace.
-    private var setupAtOnce: Bool { model.serviceRemoved || model.startupFailure != nil }
+    private var setupAtOnce: Bool {
+        model.serviceRemoved || model.startupFailure != nil || (model.slowStart && model.serviceConnectionFailed)
+    }
     private var ready: Bool { revealedWorkspace }
 
     init(model: AppModel) {
@@ -80,7 +85,7 @@ import HoneybaitIPC
             .onChange(of: !verifiedReady && !model.initialCheck && !revealedWorkspace, initial: true) { _, shown in
                 if shown { setupNeeded = true }
             }
-            .task(id: GateKey(ready: verifiedReady, removed: setupAtOnce)) {
+            .task(id: GateKey(ready: verifiedReady, atOnce: setupAtOnce, starting: serviceStarting)) {
                 if verifiedReady {
                     guard !revealedWorkspace else { return }
                     if setupNeeded {
@@ -95,13 +100,26 @@ import HoneybaitIPC
                     revealedWorkspace = true
                 } else if revealedWorkspace {
                     if !setupAtOnce {
+                        guard !serviceStarting else { return }
                         do { try await Task.sleep(for: Self.recheckGrace) } catch { return }
                         guard !Task.isCancelled, !verifiedReady else { return }
+                    }
+                    if let problem = model.setupProblem {
+                        report(problem)
+                        // Setup replaces the page once the alert hides it.
+                        do { try await Task.sleep(for: .seconds(WindowAlerts.fadeIn)) } catch { return }
+                        model.navigate(.activity)
                     }
                     revealedWorkspace = false
                 }
             }
             .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
+    }
+
+    private func report(_ problem: SetupProblem) {
+        let alert = model.alert(for: problem)
+        setupAlert = alert.id
+        alerts.showInPlace(alert)
     }
 
     /// Split out, so each SwiftUI expression stays small enough for the Swift 6 type checker.
@@ -406,6 +424,16 @@ import HoneybaitIPC
                     model.clearActivitySelection()
                     if model.section != .about { model.navigate(.activity) }
                 }
+            }
+            .task(id: model.setupProblem) {
+                if let id = setupAlert { alerts.close(id) }
+                // The body's task reports it when the workspace shows.
+                guard let problem = model.setupProblem, !revealedWorkspace else { return }
+                if problem == .monitor {
+                    // The app retries a failed monitor on its own, and that often fixes it.
+                    do { try await Task.sleep(for: Self.recheckGrace) } catch { return }
+                }
+                report(problem)
             }
             // A closed window never reaches setup after the grace, so the menu bar shows the real status.
             .onDisappear {

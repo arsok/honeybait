@@ -42,15 +42,6 @@ import HoneybaitIPC
         return SetupAction.next(background: model.setupBackground,
             complete: model.setupVerified || model.verifiedPause, busy: busy, paused: model.data.paused)
     }
-    private var backgroundDetail: String? {
-        guard !busy, !model.initialCheck else { return nil }
-        if let error = model.startupFailure ?? model.setupFailure { return error }
-        guard settledUnavailable else { return nil }
-        if model.setupBackground == .unverified { return "The background service status could not be verified." }
-        if model.serviceConnectionFailed { return "The background service did not respond. Enable it again to continue." }
-        if state == .unavailable && serviceGranted { return model.note }
-        return nil
-    }
     private var serviceStatus: String {
         if serviceGranted { return "Enabled" }
         if settling { return "Checking…" }
@@ -118,7 +109,7 @@ import HoneybaitIPC
                     .resizable().interpolation(.high).scaledToFit()
                     .frame(width: 56, height: 56)
                     .accessibilityHidden(true)
-                let headline = setupComplete ? "honeybait is ready" : (settledUnavailable && state == .unavailable ? state.title : "Set up honeybait")
+                let headline = setupComplete ? "honeybait is ready" : "Set up honeybait"
                 Text(headline)
                     .font(.title.weight(.medium))
                     .liquidText(headline)
@@ -139,15 +130,8 @@ import HoneybaitIPC
             permission("Full Disk Access", detail: "Shows which process opened a honeypot.",
                        status: accessStatus, granted: accessGranted || setupComplete,
                        identifier: "access")
-            if let backgroundDetail {
-                SelectableText(backgroundDetail, font: SelectableText.callout,
-                               color: NSColor.secondaryLabelColor)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .transition(.opacity)
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(reduceMotion ? nil : LiquidMotion.text, value: backgroundDetail)
     }
     private var actionButton: some View {
         Button {

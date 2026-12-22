@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import ServiceManagement
 import HoneybaitCore
 import HoneybaitIPC
 
@@ -58,11 +59,26 @@ actor Connection {
         guard bytes.count <= 1048576 else { throw Issue("The background service sent a reply that was too large. Try again.") }
         return try JSONDecoder().decode(Reply.self, from: bytes)
     }
+    enum Presence: Sendable { case ready, silent, absent }
+    /// Tells a service that is still starting from one that this build can't pass on.
+    func presence(_ request: Request) async -> Presence {
+        // macOS never starts a service that is off in Login Items.
+        guard await registration.status(mach: config.mach) == .granted,
+              SMAppService.statusForLegacyPlist(at: config.launchPlist) != .requiresApproval else { return .absent }
+        let reply: Reply? = await withTaskCancellationHandler {
+            try? await send(request)
+        } onCancel: {
+            Task { await self.disconnect() }
+        }
+        guard let reply else { disconnect(); return .silent }
+        return reply.version == Request.protocolVersion ? .ready : .absent
+    }
     /// Returns true once the background service pins the request's successor.
     func handOff(_ request: Request) async -> Bool {
-        guard let successor = request.successor, await registration.status(mach: config.mach) == .granted,
-              let reply = try? await send(request) else { return false }
-        return reply.version == Request.protocolVersion && reply.successor == successor
+        _ = try? await send(request)
+        // The service can write the pin and lose the reply, so the pin decides.
+        guard let pin = try? config.installedClientHash() else { return false }
+        return pin == request.successor
     }
     func poll(_ request: Request, retry: Bool, reconnect: Bool) async -> ServiceUpdate {
         if retry || reconnect { disconnect() }

@@ -169,7 +169,7 @@ $t$t<key>$mach</key>
 $t$t<true/>
 $t</dict>
 $t<key>ProcessType</key>
-$t<string>Background</string>
+$t<string>Adaptive</string>
 $t<key>ProgramArguments</key>
 $t<array>
 $t$t<string>$program</string>

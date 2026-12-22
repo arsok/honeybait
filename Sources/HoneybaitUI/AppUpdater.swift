@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import OSLog
 import Security
+import SwiftUI
 @preconcurrency import UserNotifications
 import HoneybaitCore
 
@@ -134,16 +135,20 @@ import HoneybaitCore
             do {
                 let successor = try await UpdateInstaller.install(download, version: update.version, over: app,
                     progress: { fraction in Task { @MainActor in window.advance(fraction) } },
-                    installing: { Task { @MainActor in window.startInstalling() } })
-                await AppModel.shared.handOff(to: successor.codeHash, build: successor.build)
+                    installing: { Task { @MainActor in window.enter(.installing) } },
+                    handOff: { codeHash in try await AppModel.shared.handOff(to: codeHash) { window.enter($0) } })
+                AppModel.shared.carryWorkspace(to: successor.build)
                 relaunch(app)
             } catch {
+                await AppModel.shared.takeBack()
                 window.close()
                 progress = nil
                 installation = nil
                 busy = false
                 let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
-                if !cancelled { showFailure(error, page: update.page) }
+                guard !cancelled else { return }
+                log.error("Update failed: \(error.localizedDescription, privacy: .public)")
+                showFailure(error, update: update)
             }
         }
     }
@@ -152,24 +157,27 @@ import HoneybaitCore
         let waiter = Process()
         waiter.executableURL = URL(fileURLWithPath: "/bin/sh")
         // Opens the new copy after this process exits, so the two never run at once.
-        waiter.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$2\"",
+        // macOS can still count this process as open then, and plain open would start nothing.
+        waiter.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open -n \"$2\"",
                             "honeybait-relaunch", String(ProcessInfo.processInfo.processIdentifier), app.path]
         do { try waiter.run() } catch { log.error("Relaunch failed: \(error.localizedDescription, privacy: .public)") }
         relaunching = true
         NSApp.terminate(nil)
     }
 
-    private func showFailure(_ error: Error, page: URL) {
+    private func showFailure(_ error: Error, update: AvailableUpdate) {
         // The release page can't open offline either.
         if ReleaseFeed.unreachable(error) {
             inform("Couldn't install the update.", ReleaseFeed.unreachableMessage)
             return
         }
+        let retry = error is ServiceSilence
         Task {
-            let download = await WindowAlerts.shared.ask(WindowAlert(
+            let accepted = await WindowAlerts.shared.ask(WindowAlert(
                 title: "Couldn't install the update.", message: error.localizedDescription,
-                action: "Download", cancel: "Cancel"))
-            if download { NSWorkspace.shared.open(page) }
+                action: retry ? "Try Again" : "Download", cancel: "Cancel"))
+            guard accepted else { return }
+            if retry { install(update) } else { NSWorkspace.shared.open(update.page) }
         }
     }
 
@@ -247,7 +255,8 @@ enum UpdateInstaller {
 
     static func install(_ download: AvailableUpdate.Download, version: AppVersion, over app: URL,
                         progress: @escaping @Sendable (Double) -> Void,
-                        installing: @escaping @Sendable () -> Void) async throws -> Successor {
+                        installing: @escaping @Sendable () -> Void,
+                        handOff: @MainActor @Sendable (String) async throws -> Void) async throws -> Successor {
         let files = FileManager.default
         // Keeps the work folder on the app's volume, so the swap is a rename.
         let work = try files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: app, create: true)
@@ -272,6 +281,8 @@ enum UpdateInstaller {
         // The signature lives in the bundle's files, so dropping quarantine and other extended attributes keeps it valid.
         try run("/usr/bin/ditto", ["--norsrc", "--noextattr", "--noacl", "--noqtn", source.path, staged.path])
         let successor = try verify(staged, version: version)
+        // Comes before the swap, so a service that doesn't answer leaves this app in place.
+        try await handOff(successor.codeHash)
         _ = try files.replaceItemAt(app, withItemAt: staged, backupItemName: nil, options: .usingNewMetadataOnly)
         return successor
     }
@@ -362,9 +373,10 @@ private final class DownloadProgress: NSObject, URLSessionTaskDelegate, @uncheck
 
 /// Shows the download in a window alert that nobody awaits, so the download runs and Cancel answers.
 @MainActor final class UpdateProgress: ObservableObject {
+    enum Step: Sendable { case downloading, installing, waiting }
     /// Stays nil while the server sends no length.
     @Published private(set) var fraction: Double?
-    @Published private(set) var installing = false
+    @Published private(set) var step = Step.downloading
     let cancel: @MainActor () -> Void
     private var shown: UUID?
 
@@ -379,13 +391,15 @@ private final class DownloadProgress: NSObject, URLSessionTaskDelegate, @uncheck
     }
 
     func advance(_ fraction: Double) {
-        guard fraction > 0, !installing else { return }
+        guard fraction > 0, step == .downloading else { return }
         self.fraction = fraction
     }
 
-    func startInstalling() {
-        installing = true
+    func enter(_ step: Step) {
+        guard step != self.step else { return }
         fraction = nil
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(reduceMotion ? nil : WindowAlerts.fade(showing: step == .waiting)) { self.step = step }
     }
 
     func close() {

@@ -9,6 +9,9 @@ enum SectionName: String, CaseIterable, Identifiable {
     case activity = "Activity", pots = "Honeypots", about = "About"
     var id: Self { self }
 }
+struct ServiceSilence: LocalizedError {
+    let errorDescription: String? = "The background service didn't respond."
+}
 @MainActor final class AppModel: ObservableObject {
     @Published var section: SectionName? = .activity {
         didSet {
@@ -33,8 +36,10 @@ enum SectionName: String, CaseIterable, Identifiable {
     @Published private(set) var recreating = false
     private var hasVerifiedSetup = false
     private var connectionMisses = 0
-    /// Nil once the new service replies or the start window ends.
+    /// Nil once the service replies or the start window ends.
     private var serviceStartDeadline: Date?
+    /// True from the first missed reply in the start window until the service replies.
+    @Published private(set) var slowStart = false
     private var pauseTarget: Bool?
     @Published var data = Snapshot() { didSet { if data.paused && !oldValue.paused { forgetWorkspace() } } }
     @Published var phase = Phase.connecting { didSet { updateMenu() } }
@@ -73,7 +78,8 @@ enum SectionName: String, CaseIterable, Identifiable {
     var waitingWarnings: Int { warnings.waiting(in: alertIDs) }
     func dismissWarning() { if let id = warningEvent?.id { warnings.dismiss(id) } }
     @Published var retrying = false { didSet { updateMenu() } }
-    @Published private(set) var setupFailure: String?
+    /// Holds the monitor's reason for a failure until it works, stops answering or a retry starts.
+    @Published private var monitorFailure: String?
     @Published private(set) var authorizationDeclines = 0
     @Published private(set) var startupFailure: String?
     @Published private(set) var checkingStatus = false
@@ -126,6 +132,8 @@ enum SectionName: String, CaseIterable, Identifiable {
     private var settingsVisit: Date?, sessionStart = Date.distantPast
     private var ticks = 0, lastAttempt = Date.distantPast
     private var acknowledgement: UUID?, pendingShow: String?
+    /// Holds this build's pin during a hand-off. Polls stop meanwhile, because a reconnect would cut it off.
+    private var ownPin: String?
     var raiseWindow: (() -> Void)?
     var closeWindow: (() -> Void)?
     var closeWindowOnAppear = false
@@ -163,6 +171,25 @@ enum SectionName: String, CaseIterable, Identifiable {
             failed: startupFailure != nil || serviceConnectionFailed ||
                 (setupBackground == .granted && phase == .unavailable),
             connecting: phase == .connecting)
+    }
+    var setupProblem: SetupProblem? {
+        if startupFailure != nil { return .startup }
+        if initialCheck { return nil }
+        if setupBackground == .unverified { return .unverified }
+        if serviceConnectionFailed { return .silent }
+        return monitorFailure == nil ? nil : .monitor
+    }
+    func alert(for problem: SetupProblem) -> WindowAlert {
+        switch problem {
+        case .startup:
+            return WindowAlert(title: "honeybait", message: startupFailure, action: "OK")
+        case .unverified:
+            return WindowAlert(title: "honeybait", message: "The background service status could not be verified.", action: "OK")
+        case .silent:
+            return WindowAlert(title: "The background service didn't respond.", message: "Enable it again to continue.", action: "OK")
+        case .monitor:
+            return WindowAlert(title: "honeybait", message: monitorFailure, action: "OK")
+        }
     }
     var canEditLocalRecords: Bool { store != nil && !clearingActivity }
     var monitorPendingTitle: String? {
@@ -229,6 +256,7 @@ enum SectionName: String, CaseIterable, Identifiable {
                               refreshSystemIdentities: { SystemSignatures.read() },
                               verifySigner: { SystemSignatures.signedThroughApple($0) })
                 }.value
+                serviceStartDeadline = Date.now.addingTimeInterval(ConnectionMissPolicy.startWindow)
                 store = opened
                 probe = try await opened.monitorProbe()
                 let issues = try await opened.bootstrap(seed: false)
@@ -271,8 +299,8 @@ enum SectionName: String, CaseIterable, Identifiable {
         guard !Task.isCancelled, status != background else { return }
         registrationEpoch &+= 1
         background = status
-        if status == .granted { setupFailure = nil; serviceRemoved = false }
-        if status != .granted { serviceConnectionFailed = false; serviceConnected = false }
+        if status == .granted { serviceRemoved = false }
+        if status != .granted { serviceConnectionFailed = false; serviceConnected = false; slowStart = false; monitorFailure = nil }
         if status != .granted {
             resetSetupPresentation()
             if fda != .unknown { fda = .unknown }
@@ -316,7 +344,7 @@ enum SectionName: String, CaseIterable, Identifiable {
     func enableBackgroundService() {
         guard !retrying, !changingPause, setupBackground != .granted, setupBackground != .checking else { return }
         guard let store else { return }
-        retrying = true; setupFailure = nil
+        retrying = true
         let configuration = config
         Task {
             defer { retrying = false; Task { await refreshRegistration(); await sync(foregroundRefresh: true) } }
@@ -339,7 +367,7 @@ enum SectionName: String, CaseIterable, Identifiable {
             } catch is AuthorizationCancelled {
                 authorizationDeclines &+= 1
             } catch {
-                setupFailure = error.localizedDescription
+                message = error.localizedDescription
                 log.error("Service installation failed: \(error.localizedDescription, privacy: .private)")
             }
         }
@@ -428,15 +456,33 @@ enum SectionName: String, CaseIterable, Identifiable {
                 probe: config.experimental && !data.paused ? probe?.key : nil, successor: successor)
     }
     /// Passes the background service to the updated app, so the service keeps running with its Full Disk Access.
-    func handOff(to successor: String, build: String) async {
-        guard background == .granted else { return }
-        guard await driver.handOff(monitorRequest(acknowledgement: nil, successor: successor)) else {
-            log.notice("The background service stays with this build; the updated app asks to enable it again.")
-            return
+    func handOff(to successor: String, enter: (UpdateProgress.Step) -> Void) async throws {
+        let deadline = ContinuousClock.now + .seconds(ConnectionMissPolicy.startWindow)
+        var service = await driver.presence(monitorRequest(acknowledgement: nil))
+        while service == .silent {
+            guard ContinuousClock.now < deadline else { throw ServiceSilence() }
+            enter(.waiting)
+            try await Task.sleep(for: .seconds(1))
+            service = await driver.presence(monitorRequest(acknowledgement: nil))
         }
-        if UserDefaults.standard.string(forKey: AppModel.workspaceBuildKey) == config.build {
-            UserDefaults.standard.set(build, forKey: AppModel.workspaceBuildKey)
-        }
+        try Task.checkCancellation()
+        enter(.installing)
+        guard service == .ready else { return }
+        ownPin = try config.installedClientHash()
+        await polls.waitForIdle()
+        guard await driver.handOff(monitorRequest(acknowledgement: nil, successor: successor)) else { throw ServiceSilence() }
+    }
+    /// Opens the updated app on Activity when it gets a verified service.
+    func carryWorkspace(to build: String) {
+        guard ownPin != nil, UserDefaults.standard.string(forKey: AppModel.workspaceBuildKey) == config.build else { return }
+        UserDefaults.standard.set(build, forKey: AppModel.workspaceBuildKey)
+    }
+    /// Returns the background service to this build after a failed update.
+    func takeBack() async {
+        guard let own = ownPin else { return }
+        let returned = await driver.handOff(monitorRequest(acknowledgement: nil, successor: own))
+        ownPin = nil
+        if !returned { log.error("The background service belongs to the failed update; honeybait asks to enable it again.") }
     }
     private func finishSettingsVisit() {
         returningFromAccessSettings = false
@@ -446,7 +492,7 @@ enum SectionName: String, CaseIterable, Identifiable {
     }
     func sync(retry: Bool = false,
               foregroundRefresh: Bool = false, accessRefresh: Bool = false) async {
-        guard let store, !retrying, !clearingActivity else { return }
+        guard let store, !retrying, !clearingActivity, ownPin == nil else { return }
         let options = PollQueue.Options(retry: retry, foregroundRefresh: foregroundRefresh, accessRefresh: accessRefresh)
         guard polls.start(options) else { return }
         let wasLive = phase.live
@@ -458,6 +504,7 @@ enum SectionName: String, CaseIterable, Identifiable {
             awaitingProbe: awaitingProbe, failed: failed, foregroundRefresh: foregroundRefresh,
             cooldownElapsed: Date.now.timeIntervalSince(lastReconnect) >= 2)
         if retry || reconnect { lastReconnect = .now; sessionStart = .now; awaitingProbe = false; providerLosses = 0 }
+        if retry && monitorFailure != nil { monitorFailure = nil }
         defer {
             if let next = polls.finish() {
                 Task { await self.sync(retry: next.retry, foregroundRefresh: next.foregroundRefresh,
@@ -508,6 +555,7 @@ enum SectionName: String, CaseIterable, Identifiable {
         if toleratedMiss && starting {
             // Still starting: keep Checking… and let the setup tick ask again, so a failing service sees no tight loop.
             log.notice("Background service has not replied yet; it may still be starting.")
+            if !slowStart { slowStart = true }
             if phase != .connecting { phase = .connecting }
             return
         }
@@ -524,10 +572,17 @@ enum SectionName: String, CaseIterable, Identifiable {
         if update.response != nil {
             if serviceConnectionFailed { serviceConnectionFailed = false }
             if !serviceConnected { serviceConnected = true }
+            if slowStart { slowStart = false }
         } else if update.status == .granted && (update.phase == .unavailable || update.response == nil) {
             if !serviceConnectionFailed { serviceConnectionFailed = true }
             if serviceConnected { serviceConnected = false }
             resetSetupPresentation()
+        }
+        switch update.response?.phase {
+        case .unavailable: if monitorFailure == nil { monitorFailure = update.note }
+        // A new provider is starting, so the last failure stands.
+        case .connecting: break
+        default: if monitorFailure != nil { monitorFailure = nil }
         }
         if verifiedBeforePause && data.paused && (update.status != .granted || update.response?.fda == .denied) {
             verifiedBeforePause = false
@@ -717,7 +772,7 @@ enum SectionName: String, CaseIterable, Identifiable {
             retrying: retrying, displayedPaused: displayedPaused,
             verified: setupVerified, pausedVerified: verifiedPause,
             canPause: canPauseMonitoring, canResume: canResumeMonitoring,
-            quietRecheck: quietRecheck)
+            quietRecheck: quietRecheck && !slowStart)
     }
     var canRecreateHoneypots: Bool { canUseApp && !clearingActivity && !recreating && data.recreatable > 0 }
     func recreateHoneypots() {

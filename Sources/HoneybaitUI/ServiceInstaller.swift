@@ -114,7 +114,7 @@ if [[ $action == install ]]; then
 <key>ProgramArguments</key><array><string>$dest/honeybait.app/Contents/MacOS/honeybait</string><string>--monitor-service</string></array>
 <key>AssociatedBundleIdentifiers</key><array><string>${label%.daemon}</string></array>
 <key>MachServices</key><dict><key>$label</key><true/></dict>
-<key>ProcessType</key><string>Background</string>
+<key>ProcessType</key><string>Adaptive</string>
 <key>AbandonProcessGroup</key><false/>
 </dict></plist>
 PLIST

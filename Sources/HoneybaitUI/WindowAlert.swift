@@ -55,6 +55,9 @@ struct WindowAlertField {
     /// Opens an alert without waiting for its answer.
     func show(_ alert: WindowAlert) { open(alert) }
 
+    /// Opens an alert in the current window without bringing honeybait forward.
+    func showInPlace(_ alert: WindowAlert) { enqueue(alert) }
+
     func answer(_ id: UUID, _ accepted: Bool) {
         guard current?.id == id, !leaving else { return }
         answers.removeValue(forKey: id)?.resume(returning: accepted)
@@ -81,6 +84,10 @@ struct WindowAlertField {
 
     private func open(_ alert: WindowAlert) {
         AppModel.shared.showWindow()
+        enqueue(alert)
+    }
+
+    private func enqueue(_ alert: WindowAlert) {
         if current == nil { current = alert } else { queue.append(alert) }
     }
 
@@ -179,7 +186,7 @@ private struct WindowAlertPanel: View {
                     .padding(.top, 14)
             }
             if let progress = alert.progress {
-                ProgressRow(progress: progress).padding(.top, 18)
+                ProgressRow(progress: progress)
             } else {
                 buttons.padding(.top, 22)
             }
@@ -261,16 +268,24 @@ private struct ProgressRow: View {
     @ObservedObject var progress: UpdateProgress
 
     var body: some View {
-        VStack(spacing: 18) {
-            if let fraction = progress.fraction {
-                ProgressView(value: fraction).progressViewStyle(.linear)
-            } else {
-                ProgressView().progressViewStyle(.linear)
+        VStack(spacing: 0) {
+            if progress.step == .waiting {
+                Text("Waiting for the background service\n(takes up to a minute)…")
+                    .font(.body)
+                    .padding(.top, 6)
             }
+            Group {
+                if let fraction = progress.fraction {
+                    ProgressView(value: fraction).progressViewStyle(.linear)
+                } else {
+                    ProgressView().progressViewStyle(.linear)
+                }
+            }
+            .padding(.vertical, 18)
             Button { progress.cancel() } label: { Text("Cancel").frame(maxWidth: .infinity) }
                 .modifier(GlassActionStyle(solid: true))
                 .keyboardShortcut(.cancelAction)
-                .disabled(progress.installing)
+                .disabled(progress.step == .installing)
                 .controlSize(.regular)
         }
     }

@@ -112,7 +112,6 @@ public struct Reply: Codable, Sendable {
     public var phase: Phase, fda: Grant, note: String, lost: UInt64
     public var events: [OpenRecord]
     public var batch: UUID? = nil
-    public var successor: String? = nil
     public init(build: String, revision: UUID, phase: Phase, fda: Grant,
                 note: String, lost: UInt64, events: [OpenRecord], batch: UUID? = nil) {
         self.build = build; self.revision = revision; self.phase = phase; self.fda = fda
