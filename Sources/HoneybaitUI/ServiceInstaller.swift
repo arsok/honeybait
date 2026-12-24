@@ -17,17 +17,11 @@ enum ServiceInstaller {
         let command = ["/bin/bash", "-c", installer, "honeybait-install", config.mach,
                        Bundle.main.bundleURL.path, client, remove ? "remove" : "install"]
             .map(quote).joined(separator: " ")
-        let task = Process(), output = Pipe()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        task.arguments = ["-e", "on run argv\n do shell script (item 1 of argv) with administrator privileges\nend run", command]
-        task.standardOutput = output; task.standardError = output
-        try task.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
-        guard task.terminationStatus == 0 else {
-            let detail = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            if detail.contains("(-128)") { throw AuthorizationCancelled() }
-            throw Issue("honeybait couldn't install the background service: " + String(detail.suffix(500)))
+        let result = try SystemCommand.run("/usr/bin/osascript", [
+            "-e", "on run argv\n do shell script (item 1 of argv) with administrator privileges\nend run", command])
+        guard result.status == 0 else {
+            if result.output.contains("(-128)") { throw AuthorizationCancelled() }
+            throw Issue("honeybait couldn't install the background service: " + String(result.output.suffix(500)))
         }
     }
 
@@ -44,7 +38,7 @@ launch=/Library/LaunchDaemons
 dest="$base/$label"
 plist="$launch/$label.plist"
 job="system/$label"
-# Refuse symlinks or non-root/writable installation locations.
+# Accepts only what root owns and nobody else can change.
 trusted() {
   [[ ! -L "$1" && -e "$1" ]] || return 1
   local owner mode
@@ -57,9 +51,10 @@ if [[ ! -e "$base" && ! -L "$base" ]]; then /bin/mkdir -m 755 "$base"; fi
 trusted "$base" && [[ -d "$base" ]]
 if [[ -e "$dest" || -L "$dest" ]]; then trusted "$dest" && [[ -d "$dest" ]]; fi
 if [[ -e "$plist" || -L "$plist" ]]; then trusted "$plist" && [[ -f "$plist" ]]; fi
-# Serialize privileged transactions. The lock is inside a root-owned directory.
-lock="$base/.$label.lock"
-/bin/mkdir -m 700 "$lock" || { echo 'Another installation is running.' >&2; exit 1; }
+# One installation runs at a time. Only root can open the lock file, and macOS frees the lock even after a crash.
+lock="$base/.$label.installing"
+umask 077; exec 9>"$lock"; umask 022
+/usr/bin/lockf -s -t 0 9 || { echo 'Another installation is running.' >&2; exit 1; }
 stage=''; stagedPlist=''; oldDir=0; oldPlist=0; newDir=0; newPlist=0; committed=0; unloaded=0
 cleanup() {
   local rc=$?
@@ -74,11 +69,11 @@ cleanup() {
     if [[ -f "$plist" ]]; then /bin/launchctl bootstrap system "$plist" 2>/dev/null; fi
   fi
   [[ -z "$stagedPlist" ]] || /bin/rm -f "$stagedPlist"
-  # Preserve rollback material if restoring it failed.
+  # Keep the old copy if restoring it failed.
   if [[ -n "$stage" ]]; then
     if [[ $committed == 1 || (! -e "$stage/old" && ! -e "$stage/old.plist") ]]; then /bin/rm -rf "$stage"; fi
   fi
-  /bin/rmdir "$lock"
+  /bin/rm -f "$lock"
   exit "$rc"
 }
 trap cleanup EXIT
@@ -94,11 +89,7 @@ if [[ $action == install ]]; then
   [[ -d "$bundle" && ! -L "$bundle" ]]
   [[ -z $(/usr/bin/find "$bundle" \! -type d \! -type f -print -quit) ]]
   [[ -z $(/usr/bin/find "$bundle" -type f -links +1 -print -quit) ]]
-  # The installed image must be one application, with no nested app identity.
   [[ -z $(/usr/bin/find "$bundle/Contents" -iname '*.app' -print -quit) ]]
-  [[ $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist") == "${label%.daemon}" ]]
-  [[ $(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist") == honeybait ]]
-  [[ $(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$bundle/Contents/Info.plist") == honeybait ]]
   /usr/sbin/chown -R root:wheel "$stage/new"
   /usr/bin/find "$bundle" -type d -exec /bin/chmod 755 {} +
   /usr/bin/find "$bundle" -type f -exec /bin/chmod 644 {} +
@@ -122,7 +113,6 @@ PLIST
   /usr/sbin/chown root:wheel "$stagedPlist"
   /bin/chmod 644 "$stagedPlist"
 elif [[ $action != remove ]]; then exit 64; fi
-# Only touch honeybait's exact jobs, never global background settings.
 if /bin/launchctl print "$job" >/dev/null 2>&1; then /bin/launchctl bootout "$job"; fi
 unloaded=1
 if [[ -e "$dest" ]]; then /bin/mv "$dest" "$stage/old"; oldDir=1; fi

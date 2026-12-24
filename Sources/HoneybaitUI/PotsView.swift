@@ -7,15 +7,9 @@ import HoneybaitCore
     let model: AppModel
     let beginRename: (Pot) -> Void
 
-    private var live: Bool { model.canUseApp || model.quietRecheck }
-    func canChange(_ pot: Pot) -> Bool { live && [.watching, .paused].contains(pot.state) }
-    func canDelete(_ pot: Pot) -> Bool { live && pot.state != .unavailable }
-
-    func showInFinder(_ pot: Pot) {
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: pot.path)])
-    }
+    var canChange: Bool { model.canUseApp || model.quietRecheck }
     func toggle(_ pot: Pot) {
-        model.mutate { try await $0.setWatching(pot.id, active: pot.paused) }
+        model.mutate { try await $0.setActive(pot.id, pot.paused) }
     }
     func rename(_ pot: Pot) {
         guard model.canUseApp else { return }
@@ -30,16 +24,17 @@ import HoneybaitCore
     }
 
     @ViewBuilder func menuItems(for pot: Pot) -> some View {
-        Button("Show in Finder") { showInFinder(pot) }
-            .disabled(pot.state == .missing)
+        let file = FieldJump.honeypot(pot, status: model.status(of: pot))
+        Button("Show in Finder", action: file.action)
+            .disabled(!file.available)
         Divider()
         Button(pot.paused ? "Turn Honeypot On" : "Turn Honeypot Off") { toggle(pot) }
-            .disabled(!canChange(pot))
+            .disabled(!canChange)
         Button("Rename File…") { rename(pot) }
-            .disabled(!canChange(pot))
+            .disabled(!canChange)
         Divider()
         Button("Delete Honeypot…", role: .destructive) { delete(pot) }
-            .disabled(!canDelete(pot))
+            .disabled(!canChange)
     }
 }
 
@@ -54,7 +49,7 @@ struct PotsView: View {
         VStack(alignment: .leading, spacing: 0) {
             if model.visiblePots.isEmpty {
                 ContentUnavailableView("No honeypots", systemImage: "doc.on.doc",
-                                       description: Text((model.canUseApp || model.quietRecheck) ? "Add a honeypot to monitor a file." : "Honeypot files will appear here after monitoring setup."))
+                                       description: Text(actions.canChange ? "Add a honeypot to monitor a file." : "Honeypot files will appear here after monitoring setup."))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
@@ -75,24 +70,20 @@ struct PotsView: View {
                     .scrollIndicators(.automatic, axes: .vertical)
                     .onDeleteCommand {
                         guard let id = selection, let pot = model.visiblePots.first(where: { $0.id == id }),
-                              actions.canDelete(pot) else { return }
+                              actions.canChange else { return }
                         actions.delete(pot)
                     }
                     .onScrollGeometryChange(for: Bool.self) { geometry in
                         geometry.contentOffset.y <= -geometry.contentInsets.top + 2
                     } action: { _, atTop in listAtTop = atTop }
-                    // A scroll in the same update as the page switch leaves an off-screen row in place, so scroll again after it.
+                    // The list ignores a scroll to an off-screen row while the page switches, so scroll again after it.
                     .onChange(of: reveal, initial: true) { _, id in
                         guard let id else { return }
                         reveal = nil
-                        var transaction = Transaction(animation: nil)
-                        transaction.disablesAnimations = true
-                        withTransaction(transaction) { proxy.scrollTo(id, anchor: .center) }
+                        withoutAnimation { proxy.scrollTo(id, anchor: .center) }
                         Task { @MainActor in
                             await Task.yield()
-                            var settled = Transaction(animation: nil)
-                            settled.disablesAnimations = true
-                            withTransaction(settled) { proxy.scrollTo(id, anchor: .center) }
+                            withoutAnimation { proxy.scrollTo(id, anchor: .center) }
                         }
                     }
                     .onChange(of: model.addedPot, initial: true) { _, id in
@@ -101,14 +92,12 @@ struct PotsView: View {
                         selection = id
                         withAnimation(LiquidMotion.surface) { proxy.scrollTo(id, anchor: .top) }
                     }
-                    // The callout band changes the list's insets and the system keeps the scroll offset, so pin the first row back to the top.
+                    // The callout band changes the list's insets but not its scroll offset, so scroll the first row back to the top.
                     .onChange(of: model.warningEvent != nil) { _, _ in
                         guard listAtTop, let first = model.visiblePots.first?.id else { return }
                         Task { @MainActor in
                             await Task.yield()
-                            var transaction = Transaction(animation: nil)
-                            transaction.disablesAnimations = true
-                            withTransaction(transaction) { proxy.scrollTo(first, anchor: .top) }
+                            withoutAnimation { proxy.scrollTo(first, anchor: .top) }
                         }
                     }
                     // Stop below the toolbar, so an always-shown scroll bar starts with its whole knob in view.
@@ -125,13 +114,7 @@ struct PotsView: View {
             Image(systemName: "doc").foregroundStyle(HoneyAppearance.secondaryInk)
                 .frame(width: Self.symbolWidth)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(pot.name).font(.body).lineLimit(1).truncationMode(.middle)
-                if let folder = folderLine(pot) {
-                    Text(folder).font(.callout).lineLimit(1).truncationMode(.middle)
-                        .foregroundStyle(HoneyAppearance.secondaryInk)
-                }
-            }
+            Text(pot.name).font(.body).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)
             PotStatusCell(model: model, pot: pot)
                 .frame(width: Self.statusWidth, alignment: .leading)
@@ -177,11 +160,6 @@ struct PotsView: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    private func folderLine(_ pot: Pot) -> String? {
-        HoneypotPresentation.folderLine(pot.path, defaultFolder: Catalog.defaultDirectory(),
-                                        home: FileManager.default.homeDirectoryForCurrentUser)
-    }
-
     private func moreButton(for pot: Pot) -> some View {
         let shown = hoveredPot == pot.id || selection == pot.id
         return Menu {
@@ -203,18 +181,18 @@ struct PotsView: View {
 }
 
 @MainActor enum DeleteConfirmation {
-    static let sentences = ["This will delete the file and stop monitoring.", "Activity history stays."]
+    static let sentences = ["Deletes the file and stops monitoring.", "Activity history stays."]
 
     static func confirm(path: String) async -> Bool {
         await WindowAlerts.shared.ask(WindowAlert(
             title: "Delete this honeypot?", message: path, notes: sentences,
-            action: "Delete Honeypot", cancel: "Cancel"))
+            action: "Delete", cancel: "Cancel"))
     }
 }
 
 struct PotStatusLabel: View {
     let status: HoneypotPresentation.Status
-    private var active: Bool { status == HoneypotPresentation.status(.watching, confirmed: true) }
+    private var active: Bool { status == .active }
     var body: some View {
         let symbol = active ? status.symbol + ".fill" : status.symbol
         Label {
@@ -255,17 +233,13 @@ struct PotInspector: View {
 
     /// Swaps the content inside a fixed ScrollView, so nothing shifts as it settles.
     var body: some View {
-        ScrollView {
+        DetailsScroll(position: $position) {
             ZStack(alignment: .topLeading) {
                 details
                     .id(pot.id)
                     .transition(reduceMotion ? AnyTransition.opacity : AnyTransition(.blurReplace))
             }
-            // At rest the 20 pt padding keeps the text clear of the fade.
-            .background { DetailsEdgeFade().allowsHitTesting(false).accessibilityHidden(true) }
         }
-        .scrollPosition($position)
-        .scrollIndicators(.automatic, axes: .vertical)
         .animation(reduceMotion ? nil : LiquidMotion.surface, value: pot.id)
         .onChange(of: pot.id) { _, _ in position.scrollTo(edge: .top) }
         .accessibilityIdentifier("honeybait.potDetails")
@@ -282,8 +256,7 @@ struct PotInspector: View {
             .frame(maxWidth: .infinity, alignment: .leading).padding(20)
             Divider()
             VStack(alignment: .leading, spacing: 12) {
-                InspectorField(label: "Path", value: pot.path,
-                               jump: FieldJump.finder(pot.path, identifier: "honeybait.revealHoneypot"))
+                InspectorField(label: "Path", value: pot.path, jump: FieldJump.honeypot(pot, status: status))
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(20)
         }
@@ -337,18 +310,14 @@ struct AddSheet: View {
     let dismiss: () -> Void
     @State private var template = Catalog.names[0]
     @State private var name = Catalog.names[0]
-    @State private var folder = Catalog.defaultDirectory()
-    /// A folder path, or Other… until the folder panel opens.
-    @State private var locationChoice = Catalog.defaultDirectory().standardizedFileURL.path
     @State private var working = false
     @State private var error: String?
     @FocusState private var nameFocused: Bool
-    private var url: URL { folder.appendingPathComponent(name) }
-    private var valid: Bool { !name.isEmpty && !name.contains("/") && !name.contains("\0") && ![".", ".."].contains(name) }
-    private static let otherLocation = "\u{0}other"
+    private var path: String { model.data.folder + "/" + name }
+    private var valid: Bool { Decoy.allows(name: name) }
     /// The sheet's 420 pt less 20 pt each side.
     private static let formWidth: CGFloat = 380
-    private static let labels: [String] = ["Template:", "Filename:", "Location:"]
+    private static let labels: [String] = ["Template:", "Filename:"]
     private static let labelWidth: CGFloat = {
         let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize)]
         let widths: [CGFloat] = labels.map { (label: String) -> CGFloat in
@@ -361,14 +330,6 @@ struct AddSheet: View {
     private static let controlWidth: CGFloat = formWidth - 8 - labelWidth
     /// An 80 pt capsule less its 12 pt padding on each side.
     private static let buttonLabelWidth: CGFloat = 80 - 2 * 12
-
-    private var locations: [URL] {
-        var list: [URL] = []
-        if let seeds = model.store?.seedDirectory { list.append(seeds.standardizedFileURL) }
-        let current = folder.standardizedFileURL
-        if !list.contains(where: { $0.path == current.path }) { list.append(current) }
-        return list
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -386,23 +347,11 @@ struct AddSheet: View {
                         .labelsHidden()
                         .buttonSizing(.flexible)
                 }
-                formRow("Filename:") {
-                    TextField("Filename", text: $name)
-                        .labelsHidden()
-                        .focused($nameFocused)
-                }
                 VStack(alignment: .leading, spacing: 6) {
-                    formRow("Location:") {
-                        Picker("Location", selection: $locationChoice) {
-                            ForEach(locations, id: \.self) { dir in
-                                Label(FileManager.default.displayName(atPath: dir.path), systemImage: "folder")
-                                    .tag(dir.path)
-                            }
-                            Divider()
-                            Text("Other…").tag(Self.otherLocation)
-                        }
-                        .labelsHidden()
-                        .buttonSizing(.flexible)
+                    formRow("Filename:") {
+                        TextField("Filename", text: $name)
+                            .labelsHidden()
+                            .focused($nameFocused)
                     }
                     // Two fixed lines, so the sheet never changes size.
                     HStack(alignment: .top, spacing: 8) {
@@ -435,21 +384,9 @@ struct AddSheet: View {
         .preferredColorScheme(.dark)
         .onChange(of: template) { _, next in
             name = next
-            // Keep the chosen folder, so a template change never moves the file into SSH, browser or other app storage.
             clear()
         }
         .onChange(of: name) { _, _ in clear() }
-        .onChange(of: locationChoice) { _, picked in
-            let current = folder.standardizedFileURL.path
-            if picked == Self.otherLocation {
-                locationChoice = current
-                Task { @MainActor in choose() }
-            } else if picked != current {
-                folder = URL(fileURLWithPath: picked, isDirectory: true)
-                clear()
-            }
-        }
-        .onChange(of: folder) { _, next in locationChoice = next.standardizedFileURL.path }
     }
     private func formRow<Control: View>(_ label: String, @ViewBuilder control: () -> Control) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -461,34 +398,19 @@ struct AddSheet: View {
         if let error {
             Text(error).foregroundStyle(.red)
         } else {
-            Text((url.path as NSString).abbreviatingWithTildeInPath)
+            Text((path as NSString).abbreviatingWithTildeInPath)
                 .foregroundStyle(HoneyAppearance.secondaryInk)
-                .accessibilityLabel("File to create: \(url.path)")
+                .accessibilityLabel("File to create: \(path)")
         }
     }
     private func clear() { error = nil }
-    private func choose() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = true
-        panel.showsHiddenFiles = true
-        panel.appearance = NSAppearance(named: .darkAqua)
-        panel.directoryURL = FileManager.default.fileExists(atPath: folder.path)
-            ? folder : FileManager.default.homeDirectoryForCurrentUser
-        if panel.runModal() == .OK, let chosen = panel.url {
-            folder = chosen
-            clear()
-        }
-    }
     private func create() {
         guard model.canUseApp, let store = model.store, valid, !working else { return }
         working = true; clear()
         Task { @MainActor in
             defer { working = false }
             do {
-                let pot = try await store.add(template: template, url: url)
+                let pot = try await store.add(template: template, name: name)
                 try await model.refresh()
                 model.addedPot = pot.id
                 dismiss(); await model.sync()

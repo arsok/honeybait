@@ -11,27 +11,21 @@ import HoneybaitIPC
 
     private let previewWidth: CGFloat
     private let previewHeight: CGFloat
-    init(section: SectionName, configured: Bool = false, awaitingAccess: Bool = false,
+    init(section: SectionName, configured: Bool = false,
          populated: Bool = false, showDetails: Bool = false, warning: Bool = false,
          width: CGFloat = 1000, height: CGFloat = 560) {
         previewWidth = width
         previewHeight = height
         let model = AppModel()
         model.section = section
-        model.markPreviewStarted(connected: configured || awaitingAccess)
+        model.markPreviewStarted(connected: configured)
         if !configured {
             model.background = .notRegistered
             model.notifications = .notRequested
             model.phase = .unavailable
         }
-        if awaitingAccess {
-            model.background = .granted
-            model.fda = .denied
-            model.phase = .fda
-        }
         if configured {
             model.background = .granted
-            model.fda = .granted
             model.notifications = .granted
             model.phase = .monitoring
         }
@@ -65,9 +59,6 @@ import HoneybaitIPC
 }
 #Preview("About — during setup") {
     HoneybaitPreview(section: .about)
-}
-#Preview("Activity — Full Disk Access") {
-    HoneybaitPreview(section: .activity, awaitingAccess: true)
 }
 #Preview("Activity — Setup complete") {
     HoneybaitPreview(section: .activity, configured: true)

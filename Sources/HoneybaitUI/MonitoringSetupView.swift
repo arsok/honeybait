@@ -6,12 +6,12 @@ import HoneybaitIPC
 @MainActor struct MonitoringSetupView: View {
     @ObservedObject var model: AppModel
     @State private var settledUnavailable = false
-    /// Lags the model's action, so a busy → idle → busy bounce never flickers the capsule.
+    /// Follows the model's action after a short delay, so the button doesn't flicker.
     @State private var shownAction: SetupAction?
     @State private var clicks = 0
-    /// After a click the capsule stays busy long enough to read as a step.
+    /// The time of the last click.
     @State private var busySince: Date?
-    /// Starts at the model's count, so showing setup again never shakes by itself.
+    /// Starts at the model's count, so the button shakes only after a new refusal.
     @State private var answeredDeclines: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -22,25 +22,18 @@ import HoneybaitIPC
 
     private var setupComplete: Bool { model.canNavigate && !model.initialCheck }
     private var serviceGranted: Bool { model.setupBackground == .granted }
-    private var accessGranted: Bool { !model.awaitingAccessReturn && model.displayAccessGranted }
-    private var busy: Bool { model.awaitingAccessReturn || model.retrying || model.changingPause || model.resumeChecking || model.checkingStatus }
-    private var state: MonitoringSetupState {
-        // A confirmed Full Disk Access denial needs setup.
-        if serviceGranted && model.fda == .denied && !model.initialCheck { return .needsSetup }
-        return model.monitoringSetupState
-    }
+    private var busy: Bool { model.retrying || model.changingPause || model.resumeChecking || model.checkingStatus }
+    private var state: MonitoringSetupState { model.monitoringSetupState }
     private var settling: Bool { busy || state == .checking || (state == .unavailable && !settledUnavailable) }
     private var nextAction: SetupAction? {
         guard !setupComplete, !model.initialCheck, !busy else { return nil }
         if state == .unavailable && !settledUnavailable { return nil }
         if model.startupFailure != nil || model.setupBackground == .unverified { return .retryMonitoring }
-        if model.setupBackground == .checking { return nil }
-        if serviceGranted && model.phase == .unavailable && model.fda != .denied && !model.data.paused {
-            return settledUnavailable ? .retryMonitoring : nil
+        if serviceGranted && !model.data.paused {
+            if model.phase == .unavailable { return .retryMonitoring }
+            if model.phase == .connecting { return nil }
         }
-        if serviceGranted && model.phase == .connecting && !model.data.paused { return nil }
-        return SetupAction.next(background: model.setupBackground,
-            complete: model.setupVerified || model.verifiedPause, busy: busy, paused: model.data.paused)
+        return SetupAction.next(background: model.setupBackground, folder: model.folderAccess, paused: model.data.paused)
     }
     private var serviceStatus: String {
         if serviceGranted { return "Enabled" }
@@ -48,22 +41,27 @@ import HoneybaitIPC
         switch model.setupBackground {
         case .checking: return "Checking…"
         case .notRegistered: return "Not enabled"
-        case .unavailable: return "Not responding"
+        case .unavailable: return model.serviceOutdated ? "Needs update" : "Not responding"
         case .unverified, .granted: return "Not verified"
         }
     }
-    /// Only the background service can check Full Disk Access, so without it the status is unknown.
-    private var accessStatus: String {
-        if accessGranted || setupComplete { return "Allowed" }
-        if !serviceGranted { return "Awaiting check" }
-        return "Needs access"
+    private var folderStatus: String {
+        switch model.folderAccess {
+        case .allowed: return "Allowed"
+        case .denied: return "Needs access"
+        case .asking, .unknown: return waitingForApproval ? "Waiting for approval" : "Awaiting check"
+        }
+    }
+    private var waitingForApproval: Bool {
+        serviceGranted && !model.data.paused && model.phase != .unavailable && model.folderAccess.pending
     }
     private struct ActionKey: Equatable {
         let action: SetupAction?
         let clicks: Int
     }
     private var setupTitle: String {
-        setupComplete ? "Ready" : shownAction?.title ?? "Checking…"
+        if setupComplete { return "Ready" }
+        return shownAction?.title ?? (waitingForApproval ? "Waiting…" : "Checking…")
     }
     var body: some View {
         CenteredPage {
@@ -79,10 +77,10 @@ import HoneybaitIPC
         .task(id: ActionKey(action: nextAction, clicks: clicks)) {
             guard let next = nextAction else { shownAction = nil; return }
             if shownAction != next {
-                // A cancelled prompt brings the same action straight back with one shake.
+                // After a cancelled prompt the action comes back at once, with a shake.
                 let declined = model.authorizationDeclines != answeredDeclines
                 if shownAction == nil && !declined {
-                    // At least 0.24 s of availability and 0.7 s of Checking… after a click, so each step reads as a change.
+                    // The spinner shows for at least 0.7 s after a click, and an action shows once it has lasted 0.24 s.
                     let held = busySince.map { Date.now.timeIntervalSince($0) } ?? 1
                     let wait = max(0.24, 0.7 - held)
                     do { try await Task.sleep(for: .milliseconds(Int(wait * 1000))) } catch { return }
@@ -127,9 +125,9 @@ import HoneybaitIPC
                        status: serviceStatus, granted: serviceGranted,
                        identifier: "background")
             Divider()
-            permission("Full Disk Access", detail: "Shows which process opened a honeypot.",
-                       status: accessStatus, granted: accessGranted || setupComplete,
-                       identifier: "access")
+            permission("Network Volumes", detail: "Creates a virtual volume with fake secrets.",
+                       status: folderStatus, granted: model.folderAccess == .allowed,
+                       identifier: "folder")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -141,7 +139,6 @@ import HoneybaitIPC
             clicks &+= 1
             perform(action)
         } label: {
-            // The verified rows carry the checkmarks, so Ready has none.
             Text(setupTitle)
                 .frame(width: 220)
                 .liquidText(setupTitle)
@@ -185,8 +182,8 @@ import HoneybaitIPC
         switch action {
         case .enableService: model.enableBackgroundService()
         case .resumeSetup: model.togglePause()
-        case .allowAccess: model.openAccessSettings()
         case .retryMonitoring: model.retryMonitoringStatus()
+        case .askForFolder: model.askForFolderAgain()
         }
     }
     private func permission(_ name: String, detail: String, status: String,

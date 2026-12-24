@@ -52,15 +52,16 @@ public enum EmptyActivityWording {
     public static let testing = "Testing…"
 }
 
-/// Gathers the unexpected opens of the event's file, matched by ID or path, for the inspector.
+/// Gathers the alerts of the event's file, matched by ID or path, for the inspector.
 public struct OpenHistory: Equatable, Sendable {
     public let first: Date
     public let last: Date
     public let count: Int
 
     public init(of event: Activity, in events: [Activity]) {
-        var rows = events.filter { $0.category == .unexpected && ($0.fileID == event.fileID || $0.path == event.path) }
-        if event.category == .unexpected && !rows.contains(where: { $0.id == event.id }) { rows.append(event) }
+        let shown: Category = event.category == .listing ? .blocked : event.category.stopped ? event.category : .unexpected
+        var rows = events.filter { $0.category == shown && ($0.fileID == event.fileID || $0.path == event.path) }
+        if event.category == shown && !rows.contains(where: { $0.id == event.id }) { rows.append(event) }
         if rows.isEmpty { rows = [event] }
         var first = rows[0].first, last = rows[0].time, count = 0
         for row in rows {

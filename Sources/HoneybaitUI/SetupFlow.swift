@@ -3,8 +3,7 @@ enum ServiceStatus: Equatable, Sendable {
 }
 
 enum NotificationStatus: Equatable, Sendable {
-    case unverified, notRequested, granted, denied, provisional
-    var delivers: Bool { self == .granted || self == .provisional }
+    case unverified, notRequested, granted, denied
 }
 
 /// Runs one poll at a time and merges the options of polls asked for meanwhile.
@@ -12,12 +11,10 @@ enum NotificationStatus: Equatable, Sendable {
     struct Options: Equatable {
         var retry = false
         var foregroundRefresh = false
-        var accessRefresh = false
 
         func merged(with other: Options) -> Options {
             Options(retry: retry || other.retry,
-                    foregroundRefresh: foregroundRefresh || other.foregroundRefresh,
-                    accessRefresh: accessRefresh || other.accessRefresh)
+                    foregroundRefresh: foregroundRefresh || other.foregroundRefresh)
         }
     }
 
@@ -52,41 +49,39 @@ enum NotificationStatus: Equatable, Sendable {
 
 /// Lists the failures that send the window to setup. An alert reports each one once.
 enum SetupProblem: Equatable {
-    case startup, unverified, silent, monitor
+    case startup, unverified, outdated, silent, monitor, access
 }
 
 /// Notifications come after setup: the app asks for them once monitoring works.
 enum SetupAction: Equatable {
-    case enableService, resumeSetup, allowAccess, retryMonitoring
+    case enableService, resumeSetup, retryMonitoring, askForFolder
 
     var title: String {
         switch self {
         case .enableService: "Enable Background Service"
         case .resumeSetup: "Resume Setup"
-        case .allowAccess: "Open System Settings"
-        case .retryMonitoring: "Try Again"
+        case .retryMonitoring, .askForFolder: "Try Again"
         }
     }
 
-    static func next(background: ServiceStatus, complete: Bool, busy: Bool, paused: Bool) -> Self? {
-        guard !busy, background != .checking else { return nil }
+    static func next(background: ServiceStatus, folder: FolderAccess, paused: Bool) -> Self? {
+        guard background != .checking else { return nil }
         if background != .granted { return .enableService }
-        if complete { return nil }
-        return paused ? .resumeSetup : .allowAccess
+        if paused { return .resumeSetup }
+        return folder == .denied ? .askForFolder : nil
     }
 }
 
-enum AccessRefreshPolicy {
-    static func reconnect(retry: Bool, paused: Bool, registered: Bool, verified: Bool,
-                          accessGranted: Bool, accessRefresh: Bool, awaitingProbe: Bool,
+/// Reconnects a failed monitor after a cooldown and leaves a starting or healthy one alone.
+enum ReconnectPolicy {
+    static func reconnect(retry: Bool, paused: Bool, registered: Bool, verified: Bool, starting: Bool,
                           failed: Bool, foregroundRefresh: Bool, cooldownElapsed: Bool) -> Bool {
-        guard !retry, !paused, registered, !verified else { return false }
-        if accessRefresh && !accessGranted { return true }
-        return !awaitingProbe && failed && (foregroundRefresh || cooldownElapsed)
+        guard !retry, !paused, registered, !verified, !starting else { return false }
+        return failed && (foregroundRefresh || cooldownElapsed)
     }
 }
 
-/// After a verified setup, one lost reply is a reconnect: the provider's session can end while the app is in the background.
+/// After a verified setup, one lost reply is a reconnect: the monitor's session can end while the app is in the background.
 /// For startWindow seconds after a launch or an install, a missing reply keeps Checking…: launchd's first start can outlast one 5 s request.
 enum ConnectionMissPolicy {
     static let startWindow: Double = 60
@@ -96,15 +91,8 @@ enum ConnectionMissPolicy {
     }
 }
 
-enum AccessPresentation {
-    static func granted(serviceGranted: Bool, denied: Bool, verified: Bool,
-                        pausedVerified: Bool, transitioning: Bool, verifiedBeforePause: Bool) -> Bool {
-        serviceGranted && !denied && (verified || pausedVerified || (transitioning && verifiedBeforePause))
-    }
-}
-
-/// A fresh launch retries the provider once before it shows an access failure.
-enum StartupAccessCheck {
+/// A fresh launch starts the monitor once more before it shows a failure.
+enum StartupCheck {
     static func shouldRetry(initial: Bool, retried: Bool, installed: Bool,
                             replied: Bool, failed: Bool, paused: Bool) -> Bool {
         initial && !retried && installed && replied && failed && !paused
@@ -134,15 +122,6 @@ enum MonitoringSetupState: Equatable, Sendable {
         if connecting || background == .checking { return .checking }
         return .needsSetup
     }
-}
-
-/// After a System Settings visit, a grant counts once a reply to a new revision verifies it.
-enum AccessReturnPolicy {
-    static func revalidate(awaitingReturn: Bool, visitedSettings: Bool, previouslyVerified: Bool) -> Bool {
-        awaitingReturn || (visitedSettings && previouslyVerified)
-    }
-    /// Keeps a quick return on the visible hand-off: a grant finishes setup in the background only after this many seconds away.
-    static let backgroundFinishDelay: Double = 10
 }
 
 /// Opens a new build on setup, unless the build before it handed the background service over.

@@ -29,10 +29,12 @@ struct ServiceSilence: LocalizedError {
     /// True once `data` holds the store's first snapshot, so Activity never opens empty and then fills.
     @Published private(set) var loaded = false
     @Published private var verifiedRevision: UUID?
-    /// The watch set the monitor last acknowledged.
-    @Published private var confirmedKeys = Set<FileKey>()
+    /// IDs of the honeypots that the monitor last confirmed.
+    @Published private var confirmed = Set<String>()
     /// Rows in this set keep their status through a quiet re-check instead of flashing Starting….
-    private var recheckedKeys = Set<FileKey>()
+    private var rechecked = Set<String>()
+    /// The revision that the service has. It gets the files again only when this differs.
+    private var served: UUID?
     @Published private(set) var recreating = false
     private var hasVerifiedSetup = false
     private var connectionMisses = 0
@@ -43,21 +45,15 @@ struct ServiceSilence: LocalizedError {
     private var pauseTarget: Bool?
     @Published var data = Snapshot() { didSet { if data.paused && !oldValue.paused { forgetWorkspace() } } }
     @Published var phase = Phase.connecting { didSet { updateMenu() } }
-    @Published var fda = Grant.unknown { didSet { updateMenu() } }
     @Published var background = ServiceStatus.unverified { didSet { updateMenu() } }
     @Published var notifications = NotificationStatus.unverified
     @Published var note = "Connecting to the background service."
     private let log = Logger(subsystem: "com.qbutton.honeybait", category: "Monitoring")
-    private var probe: (url: URL, key: FileKey)?
     private var lastReply: Date?
-    private var providerLosses: UInt64 = 0
+    private var losses: UInt64 = 0
     private var lastReconnect = Date.distantPast
-    private var awaitingProbe = false
-    private var seededThisRun = false
-    /// Set on Resume, so the next file check repairs changes made while paused without alerting.
-    private var tamperQuiet = false
-    private var fileCheckFailures = 0
-    private var startupAccessRetried = false
+    private var monitorStarting = false
+    private var startupRetried = false
     private var notificationPromptAttempted = false
     private var activityEpoch: UInt64 = 0
     @Published private(set) var clearingActivity = false
@@ -85,6 +81,9 @@ struct ServiceSilence: LocalizedError {
     @Published private(set) var checkingStatus = false
     @Published private(set) var serviceConnectionFailed = false { didSet { updateMenu() } }
     @Published private(set) var serviceConnected = false
+    @Published private(set) var serviceOutdated = false
+    @Published private(set) var folderAccess = FolderAccess.unknown
+    private var checkingFolder = false
     var setupBackground: ServiceStatus {
         guard background == .granted else { return background }
         if serviceConnectionFailed { return .unavailable }
@@ -102,15 +101,14 @@ struct ServiceSilence: LocalizedError {
     private var registrationReading = false
     private var registrationEpoch: UInt64 = 0
     private var registrationRefreshRequested = false
-    private var loop: Task<Void, Never>?, revision = UUID(), keys = Set<FileKey>()
+    private var loop: Task<Void, Never>?, revision = UUID(), active = Set<Pot>()
     private var launched = false
     private let polls = PollQueue()
-    @Published private(set) var awaitingAccessReturn = false { didSet { updateMenu() } }
     /// While true, the footer and menu keep the last status through a quiet re-check.
     @Published var workspaceShown = false { didSet { updateMenu() } }
     /// Shows setup at once, skipping the re-check grace.
     @Published private(set) var serviceRemoved = false
-    /// The workspace stays on screen while the app checks access again, and nothing visible changes.
+    /// The workspace stays on screen while the app checks the monitor again, and nothing visible changes.
     var quietRecheck: Bool {
         workspaceShown && !canUseApp && !changingPause && !resumeChecking && !retrying
     }
@@ -127,9 +125,6 @@ struct ServiceSilence: LocalizedError {
         guard UserDefaults.standard.object(forKey: AppModel.workspaceBuildKey) != nil else { return }
         UserDefaults.standard.removeObject(forKey: AppModel.workspaceBuildKey)
     }
-    private var returningFromAccessSettings = false
-    private var systemSettingsVisited = false
-    private var settingsVisit: Date?, sessionStart = Date.distantPast
     private var ticks = 0, lastAttempt = Date.distantPast
     private var acknowledgement: UUID?, pendingShow: String?
     /// Holds this build's pin during a hand-off. Polls stop meanwhile, because a reconnect would cut it off.
@@ -144,40 +139,35 @@ struct ServiceSilence: LocalizedError {
     }
     static let shared = AppModel()
     var setupVerified: Bool {
-        setupBackground == .granted && fda == .granted && phase.live && !data.paused &&
-            (verifiedRevision == revision || store == nil) && !changingPause
+        setupBackground == .granted && phase == .monitoring && !data.paused &&
+            (verifiedRevision == revision || store == nil) && folderAccess == .allowed && !changingPause
     }
-    /// The provider stops probing Full Disk Access while paused, so this relies on the grant verified before the pause.
+    /// The service serves nothing while paused, so this relies on the monitoring verified before the pause.
     var verifiedPause: Bool {
-        data.paused && verifiedBeforePause && setupBackground == .granted && fda != .denied &&
-            phase == .paused && !changingPause
-    }
-    /// A pause stops the subscription and keeps the permission, so show the last verified grant until a failure or denial.
-    var displayAccessGranted: Bool {
-        AccessPresentation.granted(serviceGranted: setupBackground == .granted, denied: fda == .denied,
-                                   verified: setupVerified, pausedVerified: verifiedPause,
-                                   transitioning: changingPause, verifiedBeforePause: verifiedBeforePause)
+        data.paused && verifiedBeforePause && setupBackground == .granted && phase == .paused && !changingPause
     }
     var canUseApp: Bool { setupVerified || verifiedPause }
     /// A verified setup stays navigable while the monitor pauses, resumes or reconnects.
     var canNavigate: Bool {
-        guard !awaitingAccessReturn, background == .granted, fda != .denied, !serviceConnectionFailed else { return false }
-        return canUseApp || (hasVerifiedSetup && (changingPause || resumeChecking || phase == .connecting || phase.live))
+        guard background == .granted, !serviceConnectionFailed else { return false }
+        return canUseApp || (hasVerifiedSetup && (changingPause || resumeChecking || phase == .connecting || phase == .monitoring))
     }
+    var configured: Bool { (canNavigate || workspaceShown) && !launchCheckShown }
     var monitoringSetupState: MonitoringSetupState {
         MonitoringSetupState.resolve(initial: initialCheck || checkingStatus,
             verified: setupVerified, pausedVerified: verifiedPause,
             background: setupBackground,
             failed: startupFailure != nil || serviceConnectionFailed ||
                 (setupBackground == .granted && phase == .unavailable),
-            connecting: phase == .connecting)
+            connecting: phase == .connecting || (phase == .monitoring && folderAccess.pending))
     }
     var setupProblem: SetupProblem? {
         if startupFailure != nil { return .startup }
         if initialCheck { return nil }
         if setupBackground == .unverified { return .unverified }
-        if serviceConnectionFailed { return .silent }
-        return monitorFailure == nil ? nil : .monitor
+        if serviceConnectionFailed { return serviceOutdated ? .outdated : .silent }
+        if monitorFailure != nil { return .monitor }
+        return phase == .monitoring && folderAccess == .denied ? .access : nil
     }
     func alert(for problem: SetupProblem) -> WindowAlert {
         switch problem {
@@ -185,10 +175,14 @@ struct ServiceSilence: LocalizedError {
             return WindowAlert(title: "honeybait", message: startupFailure, action: "OK")
         case .unverified:
             return WindowAlert(title: "honeybait", message: "The background service status could not be verified.", action: "OK")
+        case .outdated:
+            return WindowAlert(title: "honeybait", message: "This version needs a new background service. Enable it again to continue.", action: "OK")
         case .silent:
             return WindowAlert(title: "The background service didn't respond.", message: "Enable it again to continue.", action: "OK")
         case .monitor:
             return WindowAlert(title: "honeybait", message: monitorFailure, action: "OK")
+        case .access:
+            return WindowAlert(title: "honeybait needs access to network volumes.", message: "Try again and click Allow.", action: "OK")
         }
     }
     var canEditLocalRecords: Bool { store != nil && !clearingActivity }
@@ -205,12 +199,12 @@ struct ServiceSilence: LocalizedError {
     private func resetSetupPresentation() {
         hasVerifiedSetup = false
         verifiedRevision = nil
-        if !confirmedKeys.isEmpty { recheckedKeys = confirmedKeys }
-        confirmedKeys = []
+        if !confirmed.isEmpty { rechecked = confirmed }
+        confirmed = []
         verifiedBeforePause = false
     }
     #if DEBUG
-    func markPreviewStarted(connected: Bool) { serviceConnected = connected; initialCheck = false; loaded = true }
+    func markPreviewStarted(connected: Bool) { serviceConnected = connected; folderAccess = connected ? .allowed : .unknown; initialCheck = false; loaded = true }
     func showPreviewWarning(_ id: String?) { warnings.clear(); if let id { warnings.enqueue([id]) } }
     #endif
     var chosen: Activity? { data.events.first { $0.id == selected } }
@@ -227,10 +221,10 @@ struct ServiceSilence: LocalizedError {
         withTransaction(Transaction(animation: nil)) { activityPresentation = next }
     }
     let menu = MenuState()
-    /// Runs at once on setup, service, access and connection changes, and on every registration check for the rest.
+    /// Runs at once on setup, service and connection changes, and on every registration check for the rest.
     func updateMenu() {
         menu.update(workspaceShown: workspaceShown,
-                    honeypotsEnabled: (canNavigate || workspaceShown) && !launchCheckShown,
+                    honeypotsEnabled: configured,
                     removeEnabled: !retrying && background == .granted)
     }
     func start() {
@@ -250,30 +244,27 @@ struct ServiceSilence: LocalizedError {
             do {
                 let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                     appropriateFor: nil, create: true).appendingPathComponent("honeybait", isDirectory: true)
-                let seeds = Catalog.defaultDirectory()
+                let folder = Catalog.defaultDirectory()
                 let opened = try await Task.detached {
-                    try Store(root: root, systemIdentities: SystemSignatures.read(), seedDirectory: seeds,
+                    try Store(root: root, folder: folder,
                               refreshSystemIdentities: { SystemSignatures.read() },
                               verifySigner: { SystemSignatures.signedThroughApple($0) })
                 }.value
                 serviceStartDeadline = Date.now.addingTimeInterval(ConnectionMissPolicy.startWindow)
                 store = opened
-                probe = try await opened.monitorProbe()
-                let issues = try await opened.bootstrap(seed: false)
-                if !issues.isEmpty { message = issues.joined(separator: "\n") }
-                // A honeypot replaced while honeybait was not running alerts once now.
-                await releaseReplaced(opened, recordTamper: true)
-                try await refresh(); await permissions()
-                if opensWorkspace { recheckedKeys = keys }
+                try await opened.seedDefaults()
+                try await refresh()
+                if opensWorkspace { rechecked = Set(active.map(\.id)) }
                 loaded = true
-                await announceTamper(opened)
+                // Checking these signatures is slow, so Activity opens first.
+                Task.detached { await opened.use(systemIdentities: SystemSignatures.read()) }
                 await sync(retry: true)
                 while !Task.isCancelled {
                     try await Task.sleep(for: .milliseconds(canUseApp ? 500 : 300))
                     if clearingActivity { continue }
                     ticks += 1
-                    if ticks % 8 == 0 { await checkFiles(opened) }
-                    if !canUseApp || phase.live || phase == .connecting || awaitingProbe || Date.now.timeIntervalSince(lastAttempt) >= 3 {
+                    if ticks % 8 == 0 { await permissions() }
+                    if !canUseApp || phase == .monitoring || phase == .connecting || monitorStarting || Date.now.timeIntervalSince(lastAttempt) >= 3 {
                         await sync()
                     }
                 }
@@ -299,35 +290,31 @@ struct ServiceSilence: LocalizedError {
         guard !Task.isCancelled, status != background else { return }
         registrationEpoch &+= 1
         background = status
-        if status == .granted { serviceRemoved = false }
-        if status != .granted { serviceConnectionFailed = false; serviceConnected = false; slowStart = false; monitorFailure = nil }
-        if status != .granted {
-            resetSetupPresentation()
-            if fda != .unknown { fda = .unknown }
-            verifiedBeforePause = false
-            awaitingProbe = false
-            let next: Phase = .unavailable
-            if phase != next { phase = next }
-        }
         if status == .granted {
+            serviceRemoved = false
             // Show the approval now, before the monitor replies.
             Task { await sync(foregroundRefresh: true) }
+        } else {
+            serviceConnectionFailed = false; serviceConnected = false; serviceOutdated = false
+            slowStart = false; monitorFailure = nil
+            resetSetupPresentation()
+            folderAccess = .unknown
+            monitorStarting = false
+            if phase != .unavailable { phase = .unavailable }
         }
     }
     func refresh() async throws {
-        guard let store else { return }
+        // Until the store is clear, its events would come back on the page.
+        guard let store, !clearingActivity else { return }
         let epoch = activityEpoch
         let value = try await store.snapshot()
         guard epoch == activityEpoch else { return }
-        let new = Set(value.pots.filter { $0.state == .watching }.map(\.key))
-        if new != keys || data.paused != value.paused { revision = UUID(); keys = new }
+        let new = Set(value.pots.filter { !$0.paused })
+        if new != active || data.paused != value.paused { revision = UUID(); active = new }
         if data.pots != value.pots || data.events != value.events || data.rules != value.rules || data.paused != value.paused ||
-            data.recreatable != value.recreatable {
+            data.recreatable != value.recreatable || data.folder != value.folder {
             if let id = selected, !value.events.contains(where: { $0.id == id }) {
-                // Remove an expired selection in the same nonanimated update.
-                var transaction = Transaction(animation: nil)
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
+                withoutAnimation {
                     updateActivityPresentation { $0.reconcile(currentExists: false) }
                     data = value
                 }
@@ -349,7 +336,7 @@ struct ServiceSilence: LocalizedError {
         Task {
             defer { retrying = false; Task { await refreshRegistration(); await sync(foregroundRefresh: true) } }
             do {
-                // Wait for a bounded in-flight poll before changing the helper.
+                // A poll would start the service again while the installer replaces it.
                 await polls.waitForIdle()
                 await driver.disconnect()
                 try await Task.detached { try ServiceInstaller.run(configuration) }.value
@@ -374,10 +361,11 @@ struct ServiceSilence: LocalizedError {
     }
     func uninstallBackgroundService() {
         guard !retrying, config.valid else { return }
+        let folder = (data.folder as NSString).abbreviatingWithTildeInPath
         Task {
             let remove = await WindowAlerts.shared.ask(WindowAlert(
                 title: "Remove honeybait's background service?",
-                message: "Monitoring will stop. Your honeypot files and activity history will remain.",
+                message: "Monitoring will stop and honeybait will remove \(folder). Your honeypots and activity history will remain in honeybait.",
                 action: "Remove", cancel: "Cancel"))
             guard remove, !retrying, config.valid else { return }
             retrying = true
@@ -400,34 +388,38 @@ struct ServiceSilence: LocalizedError {
             } catch { message = error.localizedDescription }
         }
     }
-    func visitedSystemSettings() {
-        systemSettingsVisited = true
-        if settingsVisit == nil { settingsVisit = .now }
-        // Keep the workspace hidden while the user makes the first grant.
-        if !hasVerifiedSetup { awaitingAccessReturn = true }
-    }
-    func active() {
-        let accessRefresh = returningFromAccessSettings
-        // A session that started during the visit already proves the new access, so the return needs no second check.
-        let proven = settingsVisit.map { sessionStart > $0 && setupVerified } ?? false
-        let revalidate = !proven && AccessReturnPolicy.revalidate(awaitingReturn: awaitingAccessReturn,
-            visitedSettings: systemSettingsVisited, previouslyVerified: hasVerifiedSetup)
-        returningFromAccessSettings = false
-        systemSettingsVisited = false
-        settingsVisit = nil
-        // After a System Settings change a live subscription proves nothing about access, so require a fresh provider.
-        if revalidate {
-            resetSetupPresentation()
-            fda = .unknown
-            phase = .connecting
-            revision = UUID()
-        }
-        // Clear the presentation gate only after invalidating the old revision.
-        awaitingAccessReturn = false
-        // Do not wait for the notification status before starting the monitor check.
+    func becameActive() {
         Task { await permissions() }
         Task { await refreshRegistration() }
-        Task { await sync(retry: revalidate, foregroundRefresh: true, accessRefresh: accessRefresh) }
+        Task { await sync(foregroundRefresh: true) }
+        // The user may have changed it in System Settings.
+        if folderAccess == .denied { checkFolder() }
+    }
+    func askForFolderAgain() {
+        guard folderAccess == .denied, !checkingFolder else { return }
+        folderAccess = .unknown
+        checkFolder(resetting: config.appID)
+    }
+    private func checkFolder(resetting appID: String? = nil) {
+        guard !checkingFolder else { return }
+        checkingFolder = true
+        let folder = data.folder
+        let asking = Task {
+            // macOS answers at once unless it asks the user.
+            do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+            guard !Task.isCancelled else { return }
+            folderAccess = .asking
+            initialCheck = false
+        }
+        Task {
+            let access = await FolderAccess.request(folder, resetting: appID)
+            asking.cancel()
+            checkingFolder = false
+            if folderAccess != access { folderAccess = access }
+            if access == .denied { initialCheck = false }
+            // After any other failure the next poll opens the folder again.
+            if access != .unknown { await sync() }
+        }
     }
     func retryMonitoringStatus() {
         guard !checkingStatus, !retrying else { return }
@@ -439,38 +431,30 @@ struct ServiceSilence: LocalizedError {
             await sync(retry: true)
         }
     }
-    func openAccessSettings() {
-        returningFromAccessSettings = true
-        if settingsVisit == nil { settingsVisit = .now }
-        if !hasVerifiedSetup { awaitingAccessReturn = true }
-        // The root instance of this same signed app runs the session that needs the grant.
-        if !settings("com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles",
-                     title: "Privacy & Security → Full Disk Access") {
-            returningFromAccessSettings = false
-            awaitingAccessReturn = false
-            settingsVisit = nil
-        }
+    private func monitorRequest(decoys: [Decoy]? = nil, acknowledgement: UUID? = nil, successor: String? = nil) -> Request {
+        Request(revision: revision, decoys: decoys, paused: data.paused,
+                acknowledgement: acknowledgement, successor: successor)
     }
-    private func monitorRequest(acknowledgement: UUID?, successor: String? = nil) -> Request {
-        Request(build: config.build, revision: revision, keys: Array(keys), paused: data.paused, acknowledgement: acknowledgement,
-                probe: config.experimental && !data.paused ? probe?.key : nil, successor: successor)
+    private func decoysToSend(_ store: Store) async throws -> [Decoy]? {
+        guard !data.paused, served != revision else { return nil }
+        return try await store.decoys()
     }
-    /// Passes the background service to the updated app, so the service keeps running with its Full Disk Access.
+    /// Passes the background service to the updated app, so the service keeps running.
     func handOff(to successor: String, enter: (UpdateProgress.Step) -> Void) async throws {
         let deadline = ContinuousClock.now + .seconds(ConnectionMissPolicy.startWindow)
-        var service = await driver.presence(monitorRequest(acknowledgement: nil))
+        var service = await driver.presence(monitorRequest())
         while service == .silent {
             guard ContinuousClock.now < deadline else { throw ServiceSilence() }
             enter(.waiting)
             try await Task.sleep(for: .seconds(1))
-            service = await driver.presence(monitorRequest(acknowledgement: nil))
+            service = await driver.presence(monitorRequest())
         }
         try Task.checkCancellation()
         enter(.installing)
         guard service == .ready else { return }
         ownPin = try config.installedClientHash()
         await polls.waitForIdle()
-        guard await driver.handOff(monitorRequest(acknowledgement: nil, successor: successor)) else { throw ServiceSilence() }
+        guard await driver.handOff(monitorRequest(successor: successor)) else { throw ServiceSilence() }
     }
     /// Opens the updated app on Activity when it gets a verified service.
     func carryWorkspace(to build: String) {
@@ -480,72 +464,61 @@ struct ServiceSilence: LocalizedError {
     /// Returns the background service to this build after a failed update.
     func takeBack() async {
         guard let own = ownPin else { return }
-        let returned = await driver.handOff(monitorRequest(acknowledgement: nil, successor: own))
+        let returned = await driver.handOff(monitorRequest(successor: own))
         ownPin = nil
         if !returned { log.error("The background service belongs to the failed update; honeybait asks to enable it again.") }
     }
-    private func finishSettingsVisit() {
-        returningFromAccessSettings = false
-        systemSettingsVisited = false
-        settingsVisit = nil
-        if awaitingAccessReturn { awaitingAccessReturn = false }
-    }
-    func sync(retry: Bool = false,
-              foregroundRefresh: Bool = false, accessRefresh: Bool = false) async {
-        guard let store, !retrying, !clearingActivity, ownPin == nil else { return }
-        let options = PollQueue.Options(retry: retry, foregroundRefresh: foregroundRefresh, accessRefresh: accessRefresh)
+    func sync(retry: Bool = false, foregroundRefresh: Bool = false) async {
+        guard let store, loaded, !retrying, !clearingActivity, ownPin == nil else { return }
+        let options = PollQueue.Options(retry: retry, foregroundRefresh: foregroundRefresh)
         guard polls.start(options) else { return }
-        let wasLive = phase.live
-        // Reconnect a failed provider after a cooldown and let a new provider's probe finish first. Healthy monitoring keeps running.
-        let failed = phase == .fda || phase == .unavailable
-        let reconnect = AccessRefreshPolicy.reconnect(
+        let wasLive = phase == .monitoring
+        let reconnect = ReconnectPolicy.reconnect(
             retry: retry, paused: data.paused, registered: background == .granted,
-            verified: setupVerified, accessGranted: fda == .granted, accessRefresh: accessRefresh,
-            awaitingProbe: awaitingProbe, failed: failed, foregroundRefresh: foregroundRefresh,
-            cooldownElapsed: Date.now.timeIntervalSince(lastReconnect) >= 2)
-        if retry || reconnect { lastReconnect = .now; sessionStart = .now; awaitingProbe = false; providerLosses = 0 }
+            verified: setupVerified, starting: monitorStarting, failed: phase == .unavailable,
+            foregroundRefresh: foregroundRefresh, cooldownElapsed: Date.now.timeIntervalSince(lastReconnect) >= 2)
+        if retry || reconnect { lastReconnect = .now; monitorStarting = false; served = nil; losses = 0 }
         if retry && monitorFailure != nil { monitorFailure = nil }
         defer {
             if let next = polls.finish() {
-                Task { await self.sync(retry: next.retry, foregroundRefresh: next.foregroundRefresh,
-                                       accessRefresh: next.accessRefresh) }
+                Task { await self.sync(retry: next.retry, foregroundRefresh: next.foregroundRefresh) }
             }
+        }
+        let decoys: [Decoy]?
+        do { decoys = try await decoysToSend(store) }
+        catch {
+            phase = .unavailable; note = error.localizedDescription; initialCheck = false
+            if monitorFailure == nil { monitorFailure = note }
+            return
         }
         let generation = revision
         let registrationAtRequest = registrationEpoch
-        let request = monitorRequest(acknowledgement: acknowledgement)
+        let request = monitorRequest(decoys: decoys, acknowledgement: acknowledgement)
         lastAttempt = .now
         let update = await driver.poll(request, retry: retry, reconnect: reconnect)
-        // The helper accepts only this client's read-open of the app's lock file, after it installs the watch set.
-        if update.phase == .connecting, update.response != nil, !request.paused,
-           config.experimental, let url = probe?.url {
-            await Task.detached(priority: .utility) {
-                if let file = try? FileHandle(forReadingFrom: url) { try? file.close() }
-            }.value
-        }
+        served = update.response?.served
         lastAttempt = .now
         if retry || reconnect { lastReconnect = .now }
         guard generation == revision else { polls.queue(); return }
         if !data.paused && (wasLive && update.response == nil) {
             log.warning("Monitoring connection interrupted; events during the interruption may be missing.")
         }
-        if update.response == nil || request.paused { providerLosses = 0 }
+        if update.response == nil || request.paused { losses = 0 }
         // Re-read a changed registration, so a stale XPC reply never counts as approval.
         if update.status != background { await refreshRegistration() }
         guard generation == revision, registrationAtRequest == registrationEpoch, update.status == background else {
             polls.queue()
             return
         }
-        if StartupAccessCheck.shouldRetry(initial: initialCheck, retried: startupAccessRetried,
-                                          installed: update.status == .granted, replied: update.response != nil,
-                                          failed: update.phase == .fda || update.phase == .unavailable,
-                                          paused: request.paused) {
-            startupAccessRetried = true
-            log.notice("Initial access verification failed; attempting one fresh provider session before showing setup.")
+        if StartupCheck.shouldRetry(initial: initialCheck, retried: startupRetried,
+                                    installed: update.status == .granted, replied: update.response != nil,
+                                    failed: update.phase == .unavailable, paused: request.paused) {
+            startupRetried = true
+            log.notice("The monitor failed at launch; trying one fresh session before showing setup.")
             polls.queue(PollQueue.Options(retry: true))
             return
         }
-        let starting = serviceStartDeadline.map { Date.now < $0 } ?? false
+        let starting = !update.outdated && (serviceStartDeadline.map { Date.now < $0 } ?? false)
         if update.response != nil || !starting { serviceStartDeadline = nil }
         let toleratedMiss = ConnectionMissPolicy.tolerate(previouslyVerified: hasVerifiedSetup, starting: starting,
             registered: update.status == .granted, paused: request.paused,
@@ -553,7 +526,7 @@ struct ServiceSilence: LocalizedError {
         if update.response != nil { connectionMisses = 0 }
         else if update.status == .granted && !request.paused { connectionMisses += 1 }
         if toleratedMiss && starting {
-            // Still starting: keep Checking… and let the setup tick ask again, so a failing service sees no tight loop.
+            // Still starting: the next regular poll asks again.
             log.notice("Background service has not replied yet; it may still be starting.")
             if !slowStart { slowStart = true }
             if phase != .connecting { phase = .connecting }
@@ -566,51 +539,52 @@ struct ServiceSilence: LocalizedError {
             polls.queue(PollQueue.Options(retry: true))
             return
         }
-        if initialCheck && (update.status != .granted || update.phase == .fda || update.phase == .unavailable || update.phase == .paused) {
+        if initialCheck && (update.status != .granted || update.phase == .unavailable || update.phase == .paused) {
             initialCheck = false
         }
+        if serviceOutdated != update.outdated { serviceOutdated = update.outdated }
         if update.response != nil {
             if serviceConnectionFailed { serviceConnectionFailed = false }
             if !serviceConnected { serviceConnected = true }
             if slowStart { slowStart = false }
-        } else if update.status == .granted && (update.phase == .unavailable || update.response == nil) {
+        } else if update.status == .granted {
             if !serviceConnectionFailed { serviceConnectionFailed = true }
             if serviceConnected { serviceConnected = false }
             resetSetupPresentation()
         }
         switch update.response?.phase {
         case .unavailable: if monitorFailure == nil { monitorFailure = update.note }
-        // A new provider is starting, so the last failure stands.
+        // A new session is starting, so the last failure stands.
         case .connecting: break
         default: if monitorFailure != nil { monitorFailure = nil }
         }
-        if verifiedBeforePause && data.paused && (update.status != .granted || update.response?.fda == .denied) {
+        if verifiedBeforePause && data.paused && update.status != .granted {
             verifiedBeforePause = false
         }
-        awaitingProbe = update.phase == .connecting
-        // On background retries keep the failure on screen while the new provider starts, so it never flashes to Checking….
-        let passiveProbe = !retry && awaitingProbe && (phase == .fda || phase == .unavailable)
-        // Dropped events keep a subscribed provider on; a failure turns it off.
-        let nextPhase: Phase = update.phase == .reduced ? .monitoring : update.phase
-        let nextNote = nextPhase.live ? "Monitoring" : update.note
-        if !passiveProbe {
-            // Publish success only after processing the reply.
-            if !nextPhase.live && phase != nextPhase { phase = nextPhase }
-            if !nextPhase.live && note != nextNote { note = nextNote }
-            if update.response == nil && fda != .unknown { fda = .unknown }
+        monitorStarting = update.phase == .connecting
+        // On background retries keep the failure on screen while the new session starts, so it never flashes to Checking….
+        let quietRetry = !retry && monitorStarting && phase == .unavailable
+        let live = update.phase == .monitoring
+        let nextNote = live ? "Monitoring" : update.note
+        // Success shows below, once the reply's events are saved.
+        if !quietRetry && !live {
+            if phase != update.phase { phase = update.phase }
+            if note != nextNote { note = nextNote }
         }
         if let r = update.response {
             if lastReply.map({ Date.now.timeIntervalSince($0) >= 5 }) ?? true { lastReply = .now }
-            if !passiveProbe && fda != r.fda { fda = r.fda }
-            if r.fda == .denied { resetSetupPresentation() }
-            if r.lost > 0 && (providerLosses == 0 || r.lost < providerLosses) {
-                log.warning("Provider reported event loss (\(r.lost)); some opens may be missing.")
+            if r.lost > 0 && r.lost != losses {
+                log.warning("The background service lost \(r.lost) events.")
             }
-            providerLosses = r.lost
+            losses = r.lost
             do {
+                // Before the events, so Activity saves them with their real path.
                 var changed = false
+                if let folder = r.folder { changed = try await store.use(folder: folder) }
                 var alerts = [Activity]()
                 for event in r.events {
+                    // Activity leaves out a refusal of honeybait's own check.
+                    if event.honeypot == nil && event.origin.pid == getpid() { continue }
                     guard let saved = try await store.record(event) else { continue }
                     changed = true
                     if saved.notify { alerts.append(saved.activity) }
@@ -619,39 +593,22 @@ struct ServiceSilence: LocalizedError {
                     acknowledgement = batch; polls.queue()
                     if let oldest = r.events.map(\.time).min() {
                         let delay = max(0, Date.now.timeIntervalSince(oldest))
-                        log.info("Received \(r.events.count) watched opens; oldest delivery age \(delay, privacy: .public) seconds.")
+                        log.info("Received \(r.events.count) events; oldest delivery age \(delay, privacy: .public) seconds.")
                     }
                 }
                 if changed { try await refresh() }
                 if !alerts.isEmpty { announce(alerts, store: store) }
-                // Do not place new files until required access is actually verified.
-                if update.status == .granted && r.fda == .granted && r.phase.live && !data.paused && !seededThisRun {
-                    let issues = try await store.seedDefaults(recordTamper: !tamperQuiet)
-                    seededThisRun = true
-                    if !issues.isEmpty { message = issues.joined(separator: "\n") }
-                    try await refresh()
-                    await announceTamper(store)
-                    if generation != revision { polls.queue() }
-                }
-                if nextPhase.live && registrationAtRequest == registrationEpoch && background == .granted {
+                if live && r.served == generation && registrationAtRequest == registrationEpoch && background == .granted {
                     if generation == revision && !data.paused {
                         if verifiedRevision != generation { verifiedRevision = generation }
-                        let acknowledged = Set(request.keys)
-                        if confirmedKeys != acknowledged { confirmedKeys = acknowledged }
-                        hasVerifiedSetup = true
-                        rememberWorkspace()
-                        if let visit = settingsVisit, sessionStart > visit,
-                           Date.now.timeIntervalSince(visit) >= AccessReturnPolicy.backgroundFinishDelay { finishSettingsVisit() }
-                        if phase != nextPhase { phase = nextPhase }
+                        let ids = Set(active.map(\.id))
+                        if confirmed != ids { confirmed = ids }
+                        if phase != .monitoring { phase = .monitoring }
                         if note != nextNote { note = nextNote }
-                        if initialCheck { initialCheck = false }
-                        if let id = pendingShow, data.events.contains(where: { $0.id == id }) { show(id) }
-                        if !notificationPromptAttempted && canNavigate {
-                            notificationPromptAttempted = true
-                            Task { await requestNotificationsIfNeeded() }
-                        }
+                        if folderAccess == .unknown { checkFolder() }
+                        if folderAccess == .allowed { completeSetup() }
                     } else if !data.paused {
-                        // Fresh seeds changed the watch set: wait for the monitor to acknowledge it before unlocking setup.
+                        // The honeypots changed meanwhile: wait until the monitor serves them.
                         if phase != .connecting { phase = .connecting }
                         polls.queue()
                     }
@@ -661,15 +618,25 @@ struct ServiceSilence: LocalizedError {
                 log.error("Could not process monitor response: \(error.localizedDescription, privacy: .private)")
             }
         }
-        // Only the matching daemon reply may finish a pause/resume transition.
+        // Only the service's reply to this request ends a pause or resume.
         if let target = pauseTarget, request.paused == target && generation == revision {
-            let confirmed: Bool
-            if target { confirmed = update.response?.phase == .paused }
-            else { confirmed = setupBackground == .granted && verifiedRevision == generation && phase.live }
-            if confirmed || update.phase == .unavailable || update.phase == .fda || update.response == nil {
-                if !confirmed || !target { verifiedBeforePause = false }
+            let done: Bool
+            if target { done = update.response?.phase == .paused }
+            else { done = setupBackground == .granted && verifiedRevision == generation && phase == .monitoring }
+            if done || update.phase == .unavailable || update.response == nil {
+                if !done || !target { verifiedBeforePause = false }
                 pauseTarget = nil; resumeChecking = false; changingPause = false
             }
+        }
+    }
+    private func completeSetup() {
+        hasVerifiedSetup = true
+        rememberWorkspace()
+        if initialCheck { initialCheck = false }
+        if let id = pendingShow, data.events.contains(where: { $0.id == id }) { show(id) }
+        if !notificationPromptAttempted && canNavigate {
+            notificationPromptAttempted = true
+            Task { await requestNotificationsIfNeeded() }
         }
     }
     /// Queues each new alert's callout, then sends its notification. The callout needs no notification permission.
@@ -680,16 +647,9 @@ struct ServiceSilence: LocalizedError {
         let epoch = activityEpoch
         Task { await deliverAlerts(alerts, store: store, epoch: epoch) }
     }
-    private func announceTamper(_ store: Store) async {
-        let found = await store.takeTamper()
-        guard !found.isEmpty else { return }
-        do { try await refresh() }
-        catch { log.warning("Activity refresh deferred: \(error.localizedDescription, privacy: .private)") }
-        announce(found, store: store)
-    }
     private func deliverAlerts(_ alerts: [Activity], store: Store, epoch: UInt64) async {
         await permissions()
-        guard notifications.delivers else { return }
+        guard notifications == .granted else { return }
         for activity in alerts {
             // Check after every wait: the user may have cleared Activity or paused monitoring meanwhile.
             guard !clearingActivity, activityEpoch == epoch, !data.paused,
@@ -713,61 +673,37 @@ struct ServiceSilence: LocalizedError {
         guard canEditLocalRecords, let store, !data.events.isEmpty else { return }
         clearingActivity = true
         activityEpoch &+= 1
+        // Clearing the store can wait for a poll, so the page empties first.
+        updateActivityPresentation { $0.clear() }
+        data.events = []
+        warnings.clear()
+        pendingShow = nil
         Task {
-            defer { clearingActivity = false; Task { await sync() } }
             do {
-                // Drain the current UI transaction before deleting the log.
+                // A poll in flight would save its events after the delete.
                 await polls.waitForIdle()
                 try await store.clearActivity()
                 activityEpoch &+= 1
-                warnings.clear()
-                pendingShow = nil
-                updateActivityPresentation { $0.clear() }
                 UNUserNotificationCenter.current().removeAllDeliveredNotifications()
                 UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
-                try await refresh()
             } catch { message = error.localizedDescription }
+            clearingActivity = false
+            do { try await refresh() } catch { message = error.localizedDescription }
+            await sync()
         }
-    }
-    /// A failure waits for the next pass and never stops monitoring.
-    private func releaseReplaced(_ store: Store, recordTamper: Bool) async {
-        do { try await store.releaseReplaced(recordTamper: recordTamper) }
-        catch { log.warning("Replaced honeypot release deferred: \(error.localizedDescription, privacy: .private)") }
-    }
-    /// Runs every 8 ticks (about 4 s). A failure waits for the next check, and after three in a row honeybait says so once.
-    private func checkFiles(_ store: Store) async {
-        await permissions()
-        let live = canUseApp && !data.paused
-        do {
-            if live {
-                let repair = try await store.seedDefaults(recordTamper: !tamperQuiet)
-                if let issue = repair.first { log.warning("Honeypot repair deferred: \(issue, privacy: .private)") }
-            }
-            await releaseReplaced(store, recordTamper: live && !tamperQuiet)
-            await announceTamper(store)
-            let files = try await store.files()
-            let recreatable = (try? await store.recreatableCount()) ?? data.recreatable
-            if files != data.pots || recreatable != data.recreatable { try await refresh() }
-            fileCheckFailures = 0
-        } catch {
-            fileCheckFailures += 1
-            log.error("File check failed (\(self.fileCheckFailures)): \(error.localizedDescription, privacy: .private)")
-            if fileCheckFailures == 3 { message = error.localizedDescription }
-        }
-        if live { tamperQuiet = false }
     }
     /// Newest first, so a honeypot just added is the first row.
-    var visiblePots: [Pot] { data.pots.reversed().filter { HoneypotPresentation.isListed($0.state) } }
+    var visiblePots: [Pot] { data.pots.reversed() }
     @Published var addedPot: String?
     func honeypot(for event: Activity) -> Pot? { HoneypotPresentation.honeypot(for: event, in: data.pots) }
     func status(of pot: Pot) -> HoneypotPresentation.Status {
-        let kept = workspaceShown && !setupVerified && recheckedKeys.contains(pot.key)
-        return HoneypotPresentation.status(pot.state, confirmed: confirmedKeys.contains(pot.key) || kept,
+        let kept = workspaceShown && !setupVerified && rechecked.contains(pot.id)
+        return HoneypotPresentation.status(turnedOff: pot.paused, confirmed: confirmed.contains(pot.id) || kept,
                                            monitoringPaused: displayedPaused)
     }
     var monitorPresentation: MonitorFooterPresentation {
         MonitorFooterPresentation(initialCheck: launchCheckShown,
-            configured: (canNavigate || workspaceShown) && !launchCheckShown,
+            configured: configured,
             transitioning: changingPause || resumeChecking,
             retrying: retrying, displayedPaused: displayedPaused,
             verified: setupVerified, pausedVerified: verifiedPause,
@@ -781,13 +717,12 @@ struct ServiceSilence: LocalizedError {
         Task {
             defer { recreating = false }
             do {
-                let issues = try await store.recreateDefaults()
+                try await store.recreateDefaults()
                 try await refresh(); await sync()
-                if !issues.isEmpty { message = issues.joined(separator: "\n") }
             } catch { try? await refresh(); await sync(); message = error.localizedDescription }
         }
     }
-    /// Honeypot files need verified monitoring; trust and Activity records need only the store.
+    /// Honeypots need verified monitoring; trust and Activity records need only the store.
     enum Change { case honeypots, records }
     func mutate(_ change: Change = .honeypots, _ work: @escaping @Sendable (Store) async throws -> Void) {
         let allowed: Bool
@@ -805,19 +740,14 @@ struct ServiceSilence: LocalizedError {
     func togglePause() {
         let pausing = !data.paused
         guard !clearingActivity, (pausing ? canPauseMonitoring : canResumeMonitoring), let store else { return }
-        // Capture the prior verified state before the transition gates actions.
+        // setupVerified turns false as soon as the change starts.
         if pausing { verifiedBeforePause = setupVerified }
         else if verifiedPause { resumeChecking = true }
-        if !pausing { tamperQuiet = true }
         pauseTarget = pausing; changingPause = true
         Task {
             do {
                 try await store.setPaused(pausing)
-                if !pausing {
-                    // A resumed provider needs a fresh subscription and grant.
-                    fda = .unknown
-                    phase = .connecting
-                }
+                if !pausing { phase = .connecting }
                 try await refresh()
                 await sync(retry: !pausing)
             } catch {
@@ -827,20 +757,15 @@ struct ServiceSilence: LocalizedError {
             }
         }
     }
-    var canTestAlert: Bool { setupVerified && data.pots.contains { $0.state == .watching } }
+    var canTestAlert: Bool { setupVerified && !active.isEmpty }
     @Published private(set) var testingAlert = false
     /// Has a system tool read a honeypot, so the alert comes through monitoring like any other open.
     func testAlert() {
         guard canTestAlert, !testingAlert else { return }
-        let secrets = Catalog.defaultDirectory().standardizedFileURL.path
-        let monitored = data.pots.filter { $0.state == .watching }
-        // The default folder needs no folder permission.
-        let inSecrets = monitored.first { URL(fileURLWithPath: $0.path).deletingLastPathComponent().standardizedFileURL.path == secrets }
-        guard let pot = inSecrets ?? monitored.first else { return }
-        let path = pot.path
+        guard let path = data.pots.first(where: { !$0.paused })?.path else { return }
         testingAlert = true
         Task {
-            do { try await Task.detached { try AlertTest.read(path) }.value }
+            do { _ = try await Task.detached { try SystemCommand.run("/usr/bin/head", ["-c", "1", "--", path]) }.value }
             catch { message = error.localizedDescription }
             // The empty page fades out with the first row; stop after 10 s.
             var waited = 0
@@ -867,7 +792,6 @@ struct ServiceSilence: LocalizedError {
         case .authorized: status = .granted
         case .denied: status = .denied
         case .notDetermined: status = .notRequested
-        case .provisional: status = .provisional
         default: status = .unverified
         }
         if notifications != status { notifications = status }
@@ -883,26 +807,6 @@ struct ServiceSilence: LocalizedError {
         defer { requestingNotifications = false }
         do { _ = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]); await permissions() }
         catch { log.error("Notification authorization failed: \(error.localizedDescription, privacy: .private)") }
-    }
-    func settings(_ pane: String, title: String) -> Bool {
-        let url = URL(string: "x-apple.systempreferences:" + pane)
-        if let url, NSWorkspace.shared.open(url) { return true }
-        if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences"),
-           NSWorkspace.shared.open(app) { return true }
-        message = "Open System Settings and go to \(title)."
-        return false
-    }
-}
-
-enum AlertTest {
-    static func read(_ path: String) throws {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/head")
-        task.arguments = ["-c", "1", "--", path]
-        task.standardOutput = FileHandle.nullDevice
-        task.standardError = FileHandle.nullDevice
-        try task.run()
-        task.waitUntilExit()
     }
 }
 

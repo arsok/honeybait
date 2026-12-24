@@ -3,7 +3,7 @@ import Security
 import HoneybaitCore
 import os
 
-/// Runs as the logged-in user, since the root helper has no call that reads paths.
+/// Runs in the app, so the root service never reads files that another process names.
 enum SystemSignatures {
     private static let log = Logger(subsystem: "com.qbutton.honeybait", category: "Signatures")
     private static let metadata = "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Versions/A/Support/"
@@ -68,7 +68,7 @@ enum SystemSignatures {
             guard team == origin.teamID else { continue }
             if cdhashes(values).contains(origin.cdhash) { return true }
         }
-        log.notice("Signature of a trusted app's new build was not confirmed: \(origin.executable, privacy: .public)")
+        log.notice("Could not confirm the signature of a trusted process's new version: \(origin.executable, privacy: .public)")
         return false
     }
 
@@ -93,6 +93,6 @@ enum SystemSignatures {
         var hashes = [Data]()
         if let unique = values[kSecCodeInfoUnique as String] as? Data { hashes.append(unique) }
         if let all = values[kSecCodeInfoCdHashes as String] as? [Data] { hashes += all }
-        return hashes.filter { $0.count >= 20 }.map { hash in hash.prefix(20).map { String(format: "%02x", $0) }.joined() }
+        return hashes.filter { $0.count >= 20 }.map { $0.prefix(20).hex }
     }
 }

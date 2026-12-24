@@ -5,23 +5,18 @@ import HoneybaitCore
 
 public enum Phase: String, Codable, Sendable {
     case connecting = "Connecting", monitoring = "Monitoring", paused = "Paused"
-    case fda = "Full Disk Access Required", unavailable = "Monitor Unavailable", reduced = "Coverage Reduced"
-    public var live: Bool { self == .monitoring || self == .reduced }
+    case unavailable = "Monitor Unavailable"
 }
-public enum Grant: String, Codable, Sendable { case granted = "Granted", denied = "Not Granted", unknown = "Unverified" }
 public struct Configuration: Sendable {
-    public let mode: String, mach: String, appID: String, build: String, team: String
-    public let adHoc: Bool
-    public var experimental: Bool { mode == "experimental" }
+    public let mach: String, appID: String, build: String
     public init() {
         let bundle = Bundle.main
         func field(_ key: String) -> String { bundle.object(forInfoDictionaryKey: key) as? String ?? "" }
-        adHoc = bundle.object(forInfoDictionaryKey: "HoneybaitLocalAdHoc") as? Bool ?? false
-        mode = field("HoneybaitProvider"); mach = field("HoneybaitMachService"); appID = field("HoneybaitAppID")
-        build = field("HoneybaitBuild"); team = field("HoneybaitTeam")
+        mach = field("HoneybaitMachService"); appID = field("HoneybaitAppID")
+        build = field("HoneybaitBuild")
     }
     public var valid: Bool {
-        !build.isEmpty && ["experimental", "native"].contains(mode) &&
+        !build.isEmpty &&
         appID.range(of: "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$", options: .regularExpression) != nil &&
         mach == appID + ".daemon"
     }
@@ -34,7 +29,7 @@ public struct Configuration: Sendable {
     public static func hash(of url: URL? = nil) throws -> String {
         var image: SecStaticCode?, code: SecCode?, info: CFDictionary?
         if let url {
-            guard SecStaticCodeCreateWithPath(url as CFURL, [], &image) == errSecSuccess else { throw Issue("Cannot read helper signature.") }
+            guard SecStaticCodeCreateWithPath(url as CFURL, [], &image) == errSecSuccess else { throw Issue("Cannot read the background service's signature.") }
         } else {
             guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
                   SecCodeCopyStaticCode(code, [], &image) == errSecSuccess else { throw Issue("Cannot read app signature.") }
@@ -43,7 +38,7 @@ public struct Configuration: Sendable {
               SecCodeCopySigningInformation(image, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
               let info = info as? [String: Any], let hash = info[kSecCodeInfoUnique as String] as? Data,
               hash.count == 20 else { throw Issue("Invalid code signature.") }
-        let hex = hash.map { String(format: "%02x", $0) }.joined()
+        let hex = hash.hex
         if let code {
             var req: SecRequirement?
             guard SecRequirementCreateWithString(expression(hex) as CFString, [], &req) == errSecSuccess,
@@ -67,7 +62,7 @@ public struct Configuration: Sendable {
               value.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil else { throw Issue("honeybait isn't allowed to use the background service yet. Enable it again on the Setup tab.") }
         return value
     }
-    /// Lets the pinned client name the app that replaces it, so an update keeps the helper and its Full Disk Access.
+    /// Lets the pinned app name the one that replaces it, so an update keeps the service and needs no password.
     public func pinClient(_ hex: String) throws {
         guard valid, hex.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil,
               Self.trustedPath(installedRoot, directory: true) else { throw Issue("Invalid client hash.") }
@@ -81,7 +76,7 @@ public struct Configuration: Sendable {
     }
     public func requirement(forServer: Bool) throws -> String {
         guard valid else { throw Issue("Open the packaged honeybait.app.") }
-        // The GUI requires the installed helper's exact code. The helper requires the pinned client hash.
+        // The app accepts only the installed service, and the service accepts only the pinned app.
         if forServer {
             guard Self.trustedPath(installedApp, directory: true) else { throw Issue("Enable the background service.") }
             return Self.expression(try Self.hash(of: installedApp))
@@ -91,30 +86,33 @@ public struct Configuration: Sendable {
 }
 public struct Request: Codable, Sendable {
     /// Bump on every change to the background service: a different number makes honeybait install the service again.
-    public static let protocolVersion = 3
+    public static let protocolVersion = 8
+    public static let sizeLimit = 8 << 20
     public var version = Request.protocolVersion
-    public let build: String
     public let revision: UUID
-    public let keys: [FileKey]
+    /// Nil when the service already serves this revision.
+    public let decoys: [Decoy]?
     public let paused: Bool
-    public let probe: FileKey?
     public let acknowledgement: UUID?
     public let successor: String?
-    public init(build: String, revision: UUID, keys: [FileKey], paused: Bool, acknowledgement: UUID?,
-                probe: FileKey? = nil, successor: String? = nil) {
-        self.acknowledgement = acknowledgement; self.probe = probe; self.successor = successor
-        self.build = build; self.revision = revision; self.keys = keys; self.paused = paused
+    public init(revision: UUID, decoys: [Decoy]?, paused: Bool, acknowledgement: UUID?, successor: String? = nil) {
+        self.revision = revision; self.decoys = decoys; self.paused = paused
+        self.acknowledgement = acknowledgement; self.successor = successor
     }
 }
 public struct Reply: Codable, Sendable {
     public var version = Request.protocolVersion
-    public var build: String, revision: UUID
-    public var phase: Phase, fda: Grant, note: String, lost: UInt64
-    public var events: [OpenRecord]
-    public var batch: UUID? = nil
-    public init(build: String, revision: UUID, phase: Phase, fda: Grant,
-                note: String, lost: UInt64, events: [OpenRecord], batch: UUID? = nil) {
-        self.build = build; self.revision = revision; self.phase = phase; self.fda = fda
+    public var revision: UUID
+    /// The revision in the honeypot folder. Nil until the service gets its honeypots.
+    public var served: UUID?
+    /// The name of the honeypot folder in the user's home. Nil until the service mounts it.
+    public var folder: String?
+    public var phase: Phase, note: String, lost: UInt64
+    public var events: [AccessRecord]
+    public var batch: UUID?
+    public init(revision: UUID, served: UUID?, folder: String?, phase: Phase, note: String,
+                lost: UInt64, events: [AccessRecord], batch: UUID?) {
+        self.revision = revision; self.served = served; self.folder = folder; self.phase = phase
         self.note = note; self.lost = lost; self.events = events; self.batch = batch
     }
 }

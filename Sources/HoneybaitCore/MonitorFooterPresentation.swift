@@ -27,7 +27,7 @@ public struct MonitorFooterPresentation: Equatable, Sendable {
         }
     }
 
-    /// Keeps the last state during a quiet re-check, since access is almost always still granted.
+    /// Keeps the last state during a quiet re-check, because monitoring almost always still works.
     public init(initialCheck: Bool, configured: Bool, transitioning: Bool,
                 retrying: Bool, displayedPaused: Bool, verified: Bool,
                 pausedVerified: Bool, canPause: Bool, canResume: Bool,
@@ -53,7 +53,7 @@ public struct MonitorFooterPresentation: Equatable, Sendable {
         }
     }
 
-    /// Shows Resuming… only: a pause confirms in well under a second, a resume needs a new subscription and grant.
+    /// Shows Resuming… only: a pause confirms in well under a second, a resume mounts the folder again.
     public static func pendingTitle(pauseTarget: Bool?, resumeChecking: Bool) -> String? {
         pauseTarget == false || resumeChecking ? "Resuming…" : nil
     }

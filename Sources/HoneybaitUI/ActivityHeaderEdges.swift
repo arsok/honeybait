@@ -2,9 +2,11 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
-/// Fixes the Activity table where SwiftUI's `Table` gives no access: column fit, header line, corner, resize cursor.
+/// Fixes the Activity table where SwiftUI's `Table` gives no access: column fit, header line, last separator, corner, resize cursor.
 struct ActivityHeaderEdges: NSViewRepresentable {
     var active = true
+    /// A new row moves the last separator, so a new count updates the view.
+    let rows: Int
     func makeNSView(context: Context) -> Probe { Probe() }
     func updateNSView(_ view: Probe, context: Context) {
         view.active = active
@@ -23,7 +25,7 @@ struct ActivityHeaderEdges: NSViewRepresentable {
         private var cursorArea: NSTrackingArea?
         private var showsResize = false
         private var hiding: Task<Void, Never>?
-        private let edgeFade = TableEdgeFade()
+        private let edgeFade = TableEdgeFade(hidesLastSeparator: true)
         /// Outlasts WorkspaceVisibility's 0.24 s page fade.
         private static let fadeOut: Duration = .milliseconds(300)
 
@@ -240,7 +242,7 @@ struct ActivityHeaderEdges: NSViewRepresentable {
             hiding = nil
             edgeFade.remove()
             setResizeCursor(nil)
-            // Never leave a table hidden behind: a later probe finds it again.
+            // Nothing else shows the table again.
             observedTable?.enclosingScrollView?.isHidden = false
             let center = NotificationCenter.default
             if let header, let cursorArea {

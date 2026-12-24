@@ -16,7 +16,7 @@ import HoneybaitCore
     private var lastCheck: Date?
     private var running: Task<ReleaseFeed.Outcome, Never>?
     private var latest: AvailableUpdate?
-    /// Holds an offer that found honeybait in the background until the person brings it to the front.
+    /// Holds an offer until the user brings honeybait to the front.
     private var pending: AvailableUpdate?
     private var presenting = false
     private var progress: UpdateProgress?
@@ -316,7 +316,7 @@ enum UpdateInstaller {
               SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
               let values = info as? [String: Any], let unique = values[kSecCodeInfoUnique as String] as? Data,
               unique.count == 20 else { return nil }
-        return unique.map { String(format: "%02x", $0) }.joined()
+        return unique.hex
     }
 
     /// Returns nil for an ad-hoc signature, which has no team.
@@ -336,21 +336,13 @@ enum UpdateInstaller {
         defer { try? handle.close() }
         var hash = SHA256()
         while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty { hash.update(data: chunk) }
-        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+        return hash.finalize().hex
     }
 
     private static func run(_ tool: String, _ arguments: [String]) throws {
-        let process = Process(), errors = Pipe()
-        process.executableURL = URL(fileURLWithPath: tool)
-        process.arguments = arguments
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = errors
-        try process.run()
-        let detail = errors.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            let reason = String(decoding: detail, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw Refusal("\(URL(fileURLWithPath: tool).lastPathComponent) failed: \(reason)")
+        let result = try SystemCommand.run(tool, arguments)
+        guard result.status == 0 else {
+            throw Refusal("\(URL(fileURLWithPath: tool).lastPathComponent) failed: \(result.output)")
         }
     }
 }
@@ -371,7 +363,7 @@ private final class DownloadProgress: NSObject, URLSessionTaskDelegate, @uncheck
     }
 }
 
-/// Shows the download in a window alert that nobody awaits, so the download runs and Cancel answers.
+/// Shows the download in a window alert. Nothing waits for its answer, so the download goes on.
 @MainActor final class UpdateProgress: ObservableObject {
     enum Step: Sendable { case downloading, installing, waiting }
     /// Stays nil while the server sends no length.

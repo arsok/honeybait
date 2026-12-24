@@ -29,10 +29,17 @@ struct WindowAlertField {
     static let shared = WindowAlerts()
     static let fadeIn: Double = 0.35
     static let fadeOut: Double = 0.3
+    /// The content fades out faster than the alert fades in, and the alert starts later.
+    static let contentFadeOut: Double = 0.15
+    static let lead: Double = 0.1
 
-    /// Starts fast and slows down, so a fade begins at once and ends softly.
+    /// Starts fast and slows down.
     static func fade(showing: Bool) -> Animation {
         .easeOut(duration: showing ? fadeIn : fadeOut)
+    }
+    /// Fades the window's content and toolbar under an alert.
+    static func contentFade(showing: Bool) -> Animation {
+        .easeOut(duration: showing ? contentFadeOut : fadeOut)
     }
 
     @Published private(set) var current: WindowAlert?
@@ -112,7 +119,7 @@ struct WindowAlertLayer: ViewModifier {
     func body(content: Content) -> some View {
         content
             .disabled(alerts.covering)
-            .animation(reduceMotion ? nil : WindowAlerts.fade(showing: alerts.shown)) {
+            .animation(reduceMotion ? nil : WindowAlerts.contentFade(showing: alerts.shown)) {
                 $0.opacity(alerts.shown ? 0 : 1)
             }
             .overlay {
@@ -201,12 +208,12 @@ private struct WindowAlertPanel: View {
                 .shadow(color: Color.black.opacity(0.45), radius: 25, y: 18)
         }
         .overlay { shape.strokeBorder(Color.white.opacity(0.13), lineWidth: 1).allowsHitTesting(false) }
-        .animation(reduceMotion ? nil : WindowAlerts.fade(showing: !leaving)) {
+        .animation(reduceMotion ? nil : WindowAlerts.fade(showing: !leaving).delay(leaving ? 0 : WindowAlerts.lead)) {
             $0.opacity(visible ? 1 : 0).scaleEffect(zoom)
         }
         .onAppear {
             arrived = true
-            // Focus takes only once the field is in the window.
+            // The field takes focus only after it is in the window.
             if alert.field != nil { Task { typing = true } }
             NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested,
                                  userInfo: [.announcement: alert.title, .priority: NSAccessibilityPriorityLevel.high.rawValue])

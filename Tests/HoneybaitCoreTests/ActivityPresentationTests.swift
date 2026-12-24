@@ -81,31 +81,24 @@ final class ActivityPresentationTests: XCTestCase {
     }
     func testEventFindsItsListedHoneypotByRecordThenByPath() {
         // Given
-        let key = FileKey(inode: 2, seconds: 3, nanos: 4, owner: 501)
-        func pot(_ id: String, _ path: String, _ state: FileState) -> Pot {
-            Pot(id: id, path: path, key: key, paused: state == .paused, state: state)
-        }
+        func pot(_ id: String, _ path: String, paused: Bool = false) -> Pot { Pot(id: id, path: path, paused: paused) }
         let origin = Origin(executable: "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit", pid: 42,
                             pidVersion: nil, signingID: "com.apple.TextEdit", teamID: "", cdhash: "", platform: true, flags: 0)
         func event(_ fileID: String, _ path: String) -> Activity {
-            Activity(id: "e-" + fileID, fileID: fileID, path: path, openedPath: path, origin: origin,
+            Activity(id: "e-" + fileID, fileID: fileID, path: path, origin: origin,
                      first: .now, time: .now, count: 1, category: .unexpected)
         }
         let path = "/Users/me/secrets/wallet-private-key.export.txt"
-        let renamed = pot("a", "/Users/me/secrets/renamed.txt", .watching)
-        let placedAgain = pot("b", path, .watching)
+        let renamed = pot("a", "/Users/me/secrets/renamed.txt")
+        let placedAgain = pot("b", path)
         // When
         let byRecord = HoneypotPresentation.honeypot(for: event("a", path), in: [placedAgain, renamed])
         let byPath = HoneypotPresentation.honeypot(for: event("gone", path), in: [renamed, placedAgain])
-        let pastUnlistedRecord = HoneypotPresentation.honeypot(for: event("c", path), in: [pot("c", path, .replaced), placedAgain])
-        let missingAtPath = HoneypotPresentation.honeypot(for: event("gone", path), in: [pot("d", path, .missing)])
-        let pausedAtPath = HoneypotPresentation.honeypot(for: event("gone", path), in: [pot("p", path, .paused)])
+        let pausedAtPath = HoneypotPresentation.honeypot(for: event("gone", path), in: [pot("p", path, paused: true)])
         let elsewhere = HoneypotPresentation.honeypot(for: event("gone", "/elsewhere.txt"), in: [renamed, placedAgain])
         // Then
         XCTAssertEqual(byRecord?.id, "a")
         XCTAssertEqual(byPath?.id, "b")
-        XCTAssertEqual(pastUnlistedRecord?.id, "b")
-        XCTAssertNil(missingAtPath)
         XCTAssertEqual(pausedAtPath?.id, "p")
         XCTAssertNil(elsewhere)
     }
@@ -117,7 +110,7 @@ final class ActivityPresentationTests: XCTestCase {
         let base = Date(timeIntervalSince1970: 1_800_000_000)
         func row(_ id: String, file: String = "a", path: String = "/s/wallet.txt", _ category: HoneybaitCore.Category,
                  first: TimeInterval, last: TimeInterval, count: Int = 1) -> Activity {
-            Activity(id: id, fileID: file, path: path, openedPath: path, origin: origin,
+            Activity(id: id, fileID: file, path: path, origin: origin,
                      first: base.addingTimeInterval(first), time: base.addingTimeInterval(last), count: count, category: category)
         }
         let lastWeek = row("old", .unexpected, first: -7 * day, last: -7 * day + 1, count: 2)
@@ -136,6 +129,14 @@ final class ActivityPresentationTests: XCTestCase {
             XCTAssertEqual(history.last, today.time)
             XCTAssertEqual(history.count, 1 + 3 + 1 + 2)
         }
+        // Given
+        let blocked = row("blocked", .blocked, first: 300, last: 301, count: 4)
+        // When
+        let blockedAlone = OpenHistory(of: blocked, in: events + [blocked])
+        let withoutBlocked = OpenHistory(of: today, in: events + [blocked])
+        // Then
+        XCTAssertEqual(blockedAlone.count, 4)
+        XCTAssertEqual(withoutBlocked.count, 7)
         // Given
         let new = row("new", .unexpected, first: 200, last: 201)
         let quiet = row("quiet", file: "c", path: "/s/quiet.txt", .background, first: 5, last: 6, count: 2)

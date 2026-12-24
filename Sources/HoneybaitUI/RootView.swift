@@ -12,27 +12,27 @@ import HoneybaitIPC
     @State private var addSheet = AddSheetPresenter()
     @State private var tableSort = [KeyPathComparator(\Activity.time, order: .reverse)]
     @State private var revealedWorkspace = false
-    @State private var showedAccessStep = false
     @State private var setupAlert: UUID?
-    /// Set when setup showed a step to act on, so its verified state stays on screen before the hand-off.
+    /// Set when setup showed a step to act on, so its result stays on screen for a moment.
     @State private var setupNeeded = false
     /// Kept while About shows, so the workspace fades out and back as one piece.
     @State private var lastWorkspacePage: SectionName = .activity
     private var verifiedReady: Bool { model.canNavigate && !model.initialCheck }
-    /// Shows setup only if access is still missing this long into a quiet re-check.
+    /// Shows setup only if monitoring is still down this long into a quiet re-check.
     private static let recheckGrace: Duration = .seconds(8)
     private struct GateKey: Equatable { let ready: Bool; let atOnce: Bool; let starting: Bool }
     /// The model's start window limits this wait.
     private var serviceStarting: Bool { model.initialCheck && !model.serviceConnected }
-    /// Nothing is left to re-check, so setup shows without the grace.
+    /// Only the user can fix these, so setup shows without the grace.
     private var setupAtOnce: Bool {
-        model.serviceRemoved || model.startupFailure != nil || (model.slowStart && model.serviceConnectionFailed)
+        model.serviceRemoved || model.serviceOutdated || model.startupFailure != nil || (model.slowStart && model.serviceConnectionFailed) ||
+            model.folderAccess == .asking || model.folderAccess == .denied
     }
     private var ready: Bool { revealedWorkspace }
 
     init(model: AppModel) {
         _model = ObservedObject(wrappedValue: model)
-        // A window opened after the launch check reveals the workspace only while access is verified.
+        // A window opened after the launch check reveals the workspace only while monitoring is verified.
         let opens: Bool = model.opensWorkspace && (model.initialCheck || model.canNavigate)
         _revealedWorkspace = State(initialValue: opens)
     }
@@ -62,12 +62,11 @@ import HoneybaitIPC
     private var chosenPot: Pot? { model.visiblePots.first { $0.id == selectedPot } }
     private var showsEmptyActivity: Bool { workspacePage == .activity && model.data.events.isEmpty }
     private var showDetails: Bool { ready && !showsEmptyActivity }
+    private var warningHeight: CGFloat { ready && model.warningEvent != nil ? UnexpectedAccessWarning.bandHeight : 0 }
     /// The callout band moves the workspace's middle down by half its height, so the empty message moves up as much.
-    private var emptyLift: CGFloat {
-        guard ready, model.warningEvent != nil else { return 0 }
-        return UnexpectedAccessWarning.bandHeight / 2
-    }
-    private var detailsFade: Bool { pageFades || workspacePage == lastWorkspacePage }
+    private var emptyLift: CGFloat { warningHeight / 2 }
+    /// A change under an alert shows at once, because the whole window fades in after it.
+    private var detailsFade: Bool { !alerts.covering && (pageFades || workspacePage == lastWorkspacePage) }
     private func selectInitialRows() {
         guard ready else { return }
         if model.chosen == nil {
@@ -76,12 +75,6 @@ import HoneybaitIPC
     }
     var body: some View {
         permissionObservedWindow
-            .onChange(of: model.fda, initial: true) { _, grant in
-                if grant == .denied { showedAccessStep = true }
-            }
-            .onChange(of: model.awaitingAccessReturn, initial: true) { _, waiting in
-                if waiting { showedAccessStep = true }
-            }
             .onChange(of: !verifiedReady && !model.initialCheck && !revealedWorkspace, initial: true) { _, shown in
                 if shown { setupNeeded = true }
             }
@@ -89,13 +82,10 @@ import HoneybaitIPC
                 if verifiedReady {
                     guard !revealedWorkspace else { return }
                     if setupNeeded {
-                        // Let the verified checkmarks finish and rest on screen before the hand-off.
-                        let hold: Duration = showedAccessStep ? .milliseconds(1650) : .milliseconds(1000)
-                        do { try await Task.sleep(for: hold) } catch { return }
+                        // Leave time to see the last checkmark.
+                        do { try await Task.sleep(for: .milliseconds(1000)) } catch { return }
                         guard !Task.isCancelled, verifiedReady else { return }
                     }
-                    // Already granted at launch: no setup to look at, no hold.
-                    showedAccessStep = false
                     setupNeeded = false
                     revealedWorkspace = true
                 } else if revealedWorkspace {
@@ -232,7 +222,7 @@ import HoneybaitIPC
                     .zIndex(0)
             }
         }
-        // Animate the hand-off only. Losing access hides the workspace at once.
+        // Animate only the way in. A failure hides the workspace at once.
         .animation(ready && !reduceMotion ? LiquidMotion.handoff : nil, value: ready)
         .animation(reduceMotion ? nil : Animation.easeInOut(duration: 0.24), value: model.loaded)
     }
@@ -242,6 +232,8 @@ import HoneybaitIPC
             gatedContent
                 .modifier(WorkspaceVisibility(visible: page != .about))
             AboutPage()
+                // Reaches under the callout band, so the band never moves this page.
+                .padding(.top, -warningHeight)
                 .modifier(WorkspaceVisibility(visible: page == .about))
         }
         .onChange(of: page, initial: true) { _, shown in
@@ -268,7 +260,8 @@ import HoneybaitIPC
 
     private var windowLayout: some View {
         VStack(spacing: 0) {
-            if ready { warningArea }
+            // In front of About, which reaches under it.
+            if ready { warningArea.zIndex(1) }
             pages
         }
         .frame(minWidth: HoneybaitWindow.minimumSize.width, maxWidth: .infinity,
@@ -293,7 +286,7 @@ import HoneybaitIPC
             .fixedSize()
             // Follows the page's fade, so the toolbar dims and comes back with it.
             .disabled(alerts.shown)
-            .animation(reduceMotion ? nil : WindowAlerts.fade(showing: alerts.shown), value: alerts.shown)
+            .animation(reduceMotion ? nil : WindowAlerts.contentFade(showing: alerts.shown), value: alerts.shown)
         }
     }
 
@@ -335,7 +328,7 @@ import HoneybaitIPC
         }
         .disabled(!primaryActionEnabled || alerts.shown)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: primaryActionEnabled)
-        .animation(reduceMotion ? nil : WindowAlerts.fade(showing: alerts.shown), value: alerts.shown)
+        .animation(reduceMotion ? nil : WindowAlerts.contentFade(showing: alerts.shown), value: alerts.shown)
         .keyboardShortcut(page == .pots ? KeyboardShortcut("n", modifiers: .command) : nil)
         .accessibilityLabel(toolbarTitle)
         .accessibilityIdentifier(page == .activity ? "honeybait.clearActivity" : "honeybait.addHoneypot")
@@ -352,7 +345,7 @@ import HoneybaitIPC
         Task {
             let clear = await WindowAlerts.shared.ask(WindowAlert(
                 title: "Clear all activity?",
-                message: "This removes recorded activity. Honeypot files and trusted processes stay.",
+                message: "This removes recorded activity. Honeypots and trusted processes stay.",
                 action: "Clear Activity", cancel: "Cancel"))
             if clear, ready { model.clearActivity() }
         }
@@ -429,10 +422,6 @@ import HoneybaitIPC
                 if let id = setupAlert { alerts.close(id) }
                 // The body's task reports it when the workspace shows.
                 guard let problem = model.setupProblem, !revealedWorkspace else { return }
-                if problem == .monitor {
-                    // The app retries a failed monitor on its own, and that often fixes it.
-                    do { try await Task.sleep(for: Self.recheckGrace) } catch { return }
-                }
                 report(problem)
             }
             // A closed window never reaches setup after the grace, so the menu bar shows the real status.
@@ -444,7 +433,8 @@ import HoneybaitIPC
     private var workspace: some View {
         // Keep both native views alive at their final sizes across tab changes.
         ZStack {
-            ActivityView(model: model, sort: $tableSort, active: page == .activity, showHoneypot: showHoneypot, honeypotsOpen: ready)
+            ActivityView(model: model, sort: $tableSort, active: page == .activity, animated: !alerts.covering,
+                         showHoneypot: showHoneypot, honeypotsOpen: ready)
                 .accessibilityIdentifier("honeybait.activityPage")
                 .modifier(WorkspaceVisibility(visible: workspacePage == .activity, animated: pageFades))
             PotsView(model: model, actions: potActions, selection: potSelection, reveal: $revealedPot)

@@ -9,7 +9,7 @@ import HoneybaitMonitor
             guard geteuid() == 0 else { exit(77) }
             MonitorDaemon.run()
         }
-        // Root runs only the helper: no GUI, no user settings.
+        // Root runs only the service: no GUI, no user settings.
         guard geteuid() != 0 else { exit(77) }
         guard Bundle.main.bundleURL.pathExtension == "app",
               Bundle.main.bundleIdentifier != nil else {

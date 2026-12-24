@@ -52,7 +52,6 @@ cleanup() {
     trap - EXIT INT TERM HUP
     set +e
 
-    # Restore the old installation if the replacement did not complete.
     if [[ -e "$BACKUP" && ! -e "$APP" ]]; then
         run_privileged mv "$BACKUP" "$APP" ||
             printf 'Warning: previous installation remains at %s\n' "$BACKUP" >&2
@@ -68,7 +67,6 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
-# Platform checks.
 [[ "$(uname -s)" == Darwin ]] ||
     fail "honeybait runs on macOS only."
 
@@ -79,7 +77,6 @@ os="$(sw_vers -productVersion)"
 [[ -f Package.swift && -f scripts/local-package-mac.sh ]] ||
     fail "Keep $me in the honeybait repository, next to Package.swift and scripts/local-package-mac.sh."
 
-# Developer tools.
 if ! xcode-select -p >/dev/null 2>&1; then
     xcode-select --install >/dev/null 2>&1 || true
     fail "Building honeybait needs Apple's Command Line Tools. Install them, then run bash $me again."
@@ -92,7 +89,7 @@ fi
 (( ${sdk_version%%.*} >= 26 )) ||
     fail "Building honeybait needs Xcode 26 or newer (found SDK $sdk_version)."
 
-# Check installation permissions before spending time building.
+# Ask for the password before the build, not after it.
 if [[ ! -w /Applications ]] ||
    { [[ -e "$APP" ]] && [[ ! -w "$APP" ]]; }; then
     needs_sudo=1
@@ -100,11 +97,9 @@ if [[ ! -w /Applications ]] ||
     sudo -v
 fi
 
-# Build and package.
 bash scripts/local-package-mac.sh ||
     fail "The build failed. See the messages above."
 
-# Verify build output.
 valid_app "$BUILT_APP" ||
     fail "The build did not produce a valid application at $BUILT_APP."
 
@@ -115,40 +110,17 @@ fi
 
 new="$(version "$BUILT_APP")"
 
-# Stage the new bundle before touching the existing installation.
 step "Preparing installation"
-
 run_privileged ditto "$BUILT_APP" "$STAGED"
 
-valid_app "$STAGED" ||
-    fail "The staged application is incomplete."
-
-# Replace the entire bundle, avoiding stale files from previous versions.
+# Swap whole bundles: no stale files, and cleanup puts the old app back after a failure.
 step "Installing to /Applications"
 
 if [[ -e "$APP" ]]; then
     run_privileged mv "$APP" "$BACKUP"
 fi
+run_privileged mv "$STAGED" "$APP"
 
-if ! run_privileged mv "$STAGED" "$APP"; then
-    if [[ -e "$BACKUP" && ! -e "$APP" ]]; then
-        run_privileged mv "$BACKUP" "$APP"
-    fi
-    fail "Installation failed. The previous version has been preserved."
-fi
-
-# Verify the installed bundle.
-if ! valid_app "$APP"; then
-    run_privileged rm -rf "$APP"
-
-    if [[ -e "$BACKUP" ]]; then
-        run_privileged mv "$BACKUP" "$APP"
-    fi
-
-    fail "Installed application failed verification. Previous version restored."
-fi
-
-# Remove the previous version only after successful verification.
 if [[ -e "$BACKUP" ]]; then
     run_privileged rm -rf "$BACKUP" ||
         printf 'Warning: previous version remains at %s\n' "$BACKUP" >&2

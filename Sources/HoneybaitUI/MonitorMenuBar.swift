@@ -95,9 +95,8 @@ enum MenuBarGlyphImage {
     /// Reads on open, so a change in System Settings › Login Items shows too.
     func menuNeedsUpdate(_ menu: NSMenu) { updateStatus(); updateLogin() }
 
-    private var configured: Bool { (model.canNavigate || model.workspaceShown) && !model.launchCheckShown }
     private var presentation: (title: String, symbol: String) {
-        guard configured else {
+        guard model.configured else {
             let state = model.monitoringSetupState
             return (state.title, state == .checking ? "clock" : "exclamationmark.circle")
         }

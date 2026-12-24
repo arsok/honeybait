@@ -68,8 +68,7 @@ struct UnexpectedAccessWarning: View {
         .accessibilityIdentifier("honeybait.unexpectedAccessWarning")
     }
 
-    /// Only the lips below the card show, because its fill is translucent.
-    /// Plain fills, so fading them never touches the glass.
+    /// Draws only the parts below the card, because its fill is translucent.
     private func waitingStack(_ shape: RoundedRectangle) -> some View {
         let depth = min(waiting, 2)
         return ZStack(alignment: .top) {

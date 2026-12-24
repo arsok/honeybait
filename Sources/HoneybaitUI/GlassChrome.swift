@@ -145,7 +145,7 @@ enum WindowLock {
     }
 }
 
-/// Liquid Glass ignores its page's fade, so a glass button reads this to dissolve its glass.
+/// Liquid Glass ignores its page's fade, so a glass button reads this to fade with the page.
 private struct PageShownKey: EnvironmentKey {
     static let defaultValue = true
 }
@@ -214,7 +214,7 @@ private struct GlassCapsuleButton: View {
     private var hovering: Bool { pointer != nil && enabled }
 
     private var glass: Glass {
-        // A disabled prominent action keeps a faint accent, so a busy step still reads as the same control.
+        // A faint accent shows that the busy button is the same one.
         let tint = HoneyAppearance.accent.opacity(enabled ? HoneyAppearance.prominentTintOpacity : 0.14)
         return prominent ? Glass.regular.tint(tint) : Glass.clear
     }
@@ -319,4 +319,3 @@ struct ToolTipRegion: NSViewRepresentable {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
-

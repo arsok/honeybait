@@ -8,31 +8,28 @@ enum SQL {
     PRAGMA synchronous=FULL;
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS files (
-      id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, template TEXT NOT NULL,
-      phase TEXT NOT NULL CHECK(phase IN ('creating','ready','deleting')),
-      identity TEXT, paused INTEGER NOT NULL DEFAULT 0, seed TEXT UNIQUE);
-    CREATE TABLE IF NOT EXISTS seeds (name TEXT PRIMARY KEY);
+      id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, contents BLOB NOT NULL,
+      modified REAL NOT NULL, paused INTEGER NOT NULL DEFAULT 0, seed TEXT UNIQUE);
     CREATE TABLE IF NOT EXISTS deliveries (serial INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE);
-    CREATE INDEX IF NOT EXISTS files_identity ON files(identity);
     CREATE TABLE IF NOT EXISTS trust (key TEXT PRIMARY KEY, origin TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS events (
-      id TEXT PRIMARY KEY, file TEXT NOT NULL, path TEXT NOT NULL, actual TEXT NOT NULL,
+      id TEXT PRIMARY KEY, file TEXT NOT NULL, path TEXT NOT NULL,
       origin TEXT NOT NULL, instance TEXT NOT NULL, category TEXT NOT NULL,
       first REAL NOT NULL, last REAL NOT NULL, count INTEGER NOT NULL DEFAULT 1);
     CREATE INDEX IF NOT EXISTS events_recent ON events(last DESC);
     CREATE INDEX IF NOT EXISTS events_repeat ON events(file,instance,category,last DESC);
     """
-    static let fileColumns = "id,path,template,phase,identity,paused,seed"
-    static let eventColumns = "id,file,path,actual,origin,instance,category,first,last,count"
+    static let fileColumns = "id,name,paused,seed"
+    static let eventColumns = "id,file,path,origin,instance,category,first,last,count"
     static let recentRepeat = """
-    SELECT id FROM events WHERE file=? AND instance=? AND category=? AND actual=?
+    SELECT id FROM events WHERE file=? AND instance=? AND category=? AND path=?
       AND last BETWEEN ? AND ? ORDER BY last DESC LIMIT 1
     """
     static let prune = """
     DELETE FROM events WHERE id IN (SELECT id FROM events ORDER BY last DESC,id DESC LIMIT -1 OFFSET 2000)
     """
 }
-enum Value { case text(String), int(Int64), number(Double), null }
+enum Value { case text(String), int(Int64), number(Double), data(Data), null }
 struct Row {
     fileprivate var values: [String: Value] = [:]
     func text(_ column: String) throws -> String {
@@ -41,6 +38,10 @@ struct Row {
     }
     func optionalText(_ column: String) -> String? {
         guard case .text(let value)? = values[column] else { return nil }
+        return value
+    }
+    func data(_ column: String) throws -> Data {
+        guard case .data(let value)? = values[column] else { throw Database.damaged }
         return value
     }
     func integer(_ column: String) throws -> Int64 {
@@ -110,6 +111,10 @@ final class Database {
             case .text(let s): result = sqlite3_bind_text(statement, n, s, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
             case .int(let i): result = sqlite3_bind_int64(statement, n, i)
             case .number(let x): result = sqlite3_bind_double(statement, n, x)
+            case .data(let data):
+                result = data.withUnsafeBytes {
+                    sqlite3_bind_blob(statement, n, $0.baseAddress, Int32($0.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+                }
             case .null: result = sqlite3_bind_null(statement, n)
             }
             guard result == SQLITE_OK else { throw error }
@@ -127,6 +132,10 @@ final class Database {
                 case SQLITE_FLOAT: row.values[name] = .number(sqlite3_column_double(statement, column))
                 case SQLITE3_TEXT:
                     if let data = sqlite3_column_text(statement, column) { row.values[name] = .text(String(cString: data)) }
+                case SQLITE_BLOB:
+                    if let bytes = sqlite3_column_blob(statement, column) {
+                        row.values[name] = .data(Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, column))))
+                    }
                 default: break
                 }
             }

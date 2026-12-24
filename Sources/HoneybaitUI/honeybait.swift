@@ -11,7 +11,6 @@ public enum HoneybaitUIRuntime {
 
 @MainActor private final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private var menuBar: MonitorMenuBarController?
-    private var workspaceObserver: NSObjectProtocol?
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
         AppModel.shared.start()
@@ -21,20 +20,9 @@ public enum HoneybaitUIRuntime {
             if let close = AppModel.shared.closeWindow { close() }
             else { AppModel.shared.closeWindowOnAppear = true }
         }
-        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { notification in
-            // Read the notification here: it is not Sendable, so it stays out of MainActor.
-            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  app.bundleIdentifier == "com.apple.systempreferences" else { return }
-            // The observer runs on OperationQueue.main, so assumeIsolated holds.
-            MainActor.assumeIsolated {
-                AppModel.shared.visitedSystemSettings()
-            }
-        }
     }
     func applicationDidBecomeActive(_ notification: Notification) {
-        AppModel.shared.active()
+        AppModel.shared.becameActive()
         AppUpdater.shared.becameActive()
     }
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -59,7 +47,6 @@ public enum HoneybaitUIRuntime {
         return true
     }
     func applicationWillTerminate(_ notification: Notification) {
-        if let workspaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver) }
         AppModel.shared.stop()
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,

@@ -23,6 +23,11 @@ enum LiquidMotion {
     static let turn = Animation.spring(response: 0.42, dampingFraction: 0.72)
     static let turnDegrees: Double = 90
 }
+@MainActor func withoutAnimation(_ change: () -> Void) {
+    var transaction = Transaction(animation: nil)
+    transaction.disablesAnimations = true
+    withTransaction(transaction, change)
+}
 
 /// Replaces the label as one piece, so kerning and weight stay intact in every frame.
 struct LiquidText<Value: Hashable>: ViewModifier {
@@ -414,7 +419,7 @@ struct IconHover: ViewModifier {
             .scaleEffect(moves && over ? Self.lift : 1)
             .animation(Self.follow, value: lean)
             .animation(Self.follow, value: over)
-            // Measure the pointer against the resting square, so the lean never moves its own reference.
+            // Hover uses the resting square, because the icon moves under the pointer.
             .contentShape(Rectangle())
             .onGeometryChange(for: CGSize.self) { proxy in proxy.size } action: { size = $0 }
             .onContinuousHover(coordinateSpace: .local) { phase in

@@ -6,90 +6,13 @@ public enum Catalog {
         "wallet-private-key.export.txt", "wallet-keystore.backup.json", ".env.backup", "wallet-recovery-backup.txt",
         "wallet-passwords-backup.txt", "Login Data.backup.sqlite", "logins.backup.json"]
     public static func defaultDirectory(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
-        home.appendingPathComponent("secrets", isDirectory: true)
+        home.appendingPathComponent(folderNames[0], isDirectory: true)
     }
-    /// Suffix words for a free name when a user's file holds the default name.
-    public static let alternativeWords = ["new", "temp", "tmp", "copy", "old", "prev", "orig", "alt",
-                                          "local", "saved", "latest", "archive"]
-    /// Lists stem-new.ext style names with the stem's own joiner and extensions, so the file still looks like the same export.
-    public static func alternatives(for name: String) -> [String] {
-        let dot = name.dropFirst().firstIndex(of: ".")
-        let stem = dot.map { String(name[..<$0]) } ?? name
-        let rest = dot.map { String(name[$0...]) } ?? ""
-        let joiners: [String]
-        if stem.contains(" ") { joiners = [" ", "-", "_"] }
-        else if stem.contains("_") && !stem.contains("-") { joiners = ["_", "-"] }
-        else { joiners = ["-", "_"] }
-        return alternativeWords.filter { !name.lowercased().contains($0) }.flatMap { word in
-            joiners.map { stem + $0 + word + rest }
-        }
-    }
-
-    /// `distinctive`: content only honeybait writes, such as its fake keys or `.invalid` hosts.
-    /// `generic`: a real export can match it, so it counts only with honeybait's record of creating that default.
-    public enum Provenance: Sendable { case distinctive, generic }
-    public static func provenance(of data: Data, for name: String) -> Provenance? {
-        guard let index = names.firstIndex(of: name) else { return nil }
-        func matches(_ pattern: String) -> Bool {
-            guard let text = String(data: data, encoding: .utf8),
-                  let regex = try? NSRegularExpression(pattern: "\\A" + pattern + "\\z") else { return false }
-            return regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
-        }
-        func object(_ value: Any?) -> [String: Any]? { value as? [String: Any] }
-        func hex(_ value: Any?, _ count: Int) -> Bool {
-            guard let text = value as? String, text.count == count else { return false }
-            return text.allSatisfy { "0123456789abcdef".contains($0) }
-        }
-        func int(_ value: Any?) -> Int? { (value as? NSNumber)?.intValue ?? value as? Int }
-        // honeybait writes pretty-printed JSON with nothing around the braces; wallet tools write one line.
-        func json() -> [String: Any]? {
-            guard data.first == UInt8(ascii: "{"), data.last == UInt8(ascii: "}"),
-                  data.contains(UInt8(ascii: "\n")) else { return nil }
-            return object(try? JSONSerialization.jsonObject(with: data))
-        }
-        switch index {
-        case 0, 1, 2, 3, 4, 5, 7, 13:
-            return (try? content(name, token: "")) == data ? .distinctive : nil
-        case 6:
-            return matches("AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}\\n") ? .generic : nil
-        case 8:
-            return matches("0x[0-9a-f]{64}\\n") ? .generic : nil
-        case 9:
-            guard let root = json(),
-                  Set(root.keys) == ["address", "crypto", "id", "version"], int(root["version"]) == 3,
-                  hex(root["address"], 40), let id = root["id"] as? String, UUID(uuidString: id) != nil, id == id.lowercased(),
-                  let crypto = object(root["crypto"]),
-                  Set(crypto.keys) == ["cipher", "cipherparams", "ciphertext", "kdf", "kdfparams", "mac"],
-                  crypto["cipher"] as? String == "aes-128-ctr", crypto["kdf"] as? String == "scrypt",
-                  let iv = object(crypto["cipherparams"]), Set(iv.keys) == ["iv"], hex(iv["iv"], 32),
-                  hex(crypto["ciphertext"], 64), hex(crypto["mac"], 64),
-                  let kdf = object(crypto["kdfparams"]), Set(kdf.keys) == ["dklen", "n", "p", "r", "salt"],
-                  int(kdf["dklen"]) == 32, int(kdf["n"]) == 262144, int(kdf["p"]) == 1, int(kdf["r"]) == 8,
-                  hex(kdf["salt"], 64) else { return nil }
-            return .generic
-        case 10:
-            return matches("APP_ENV=production\\nDB_HOST=db\\.services\\.example\\.invalid\\nDB_PORT=5432\\nDB_NAME=accounts\\n"
-                + "DB_USER=service_admin\\nDB_PASSWORD=[0-9a-f]{36}\\nJWT_SECRET=[0-9a-f]{64}\\nAPI_TOKEN=[0-9a-f]{48}\\n") ? .distinctive : nil
-        case 11:
-            guard let text = String(data: data, encoding: .utf8), text.hasSuffix("\n"),
-                  RecoveryPhrase.isWellFormed(String(text.dropLast())) else { return nil }
-            return .generic
-        case 12:
-            return matches("Vault password: [0-9a-f]{24}\\nWallet export password: [0-9a-f]{32}\\nRecovery archive password: [0-9a-f]{24}\\n") ? .generic : nil
-        case 14:
-            guard let root = json(),
-                  Set(root.keys) == ["nextId", "logins", "potentiallyVulnerablePasswords", "dismissedBreachAlertsByLoginGUID", "version"],
-                  int(root["nextId"]) == 4, int(root["version"]) == 3,
-                  let logins = root["logins"] as? [Any], logins.count == 3 else { return nil }
-            for (offset, entry) in logins.enumerated() {
-                let host = "https://vault\(offset + 1).services.example.invalid"
-                guard let login = object(entry), login["hostname"] as? String == host,
-                      login["formSubmitURL"] as? String == host else { return nil }
-            }
-            return .distinctive
-        default:
-            return nil
-        }
+    /// The honeypot folder gets the first free name: secrets, my-secrets, my_secrets, secrets-my, secrets_my, my--secrets
+    /// and so on, up to the 255 bytes that macOS allows.
+    public static let folderNames: [String] = ["secrets"] + (1...246).flatMap { (length: Int) -> [String] in
+        let joiners: [String] = ["-", "_"].map { String(repeating: $0, count: length) }
+        return joiners.map { "my" + $0 + "secrets" } + joiners.map { "secrets" + $0 + "my" }
     }
 
     /// Fake credential exports: offline test data that honeybait never sends or uses.
@@ -98,7 +21,7 @@ public enum Catalog {
             var rng = SystemRandomNumberGenerator()
             return Data((0..<count).map { _ in UInt8.random(in: .min ... .max, using: &rng) })
         }
-        func hex(_ count: Int) -> String { random(count).map { String(format: "%02x", $0) }.joined() }
+        func hex(_ count: Int) -> String { random(count).hex }
         func json(_ value: [String: Any]) throws -> Data {
             try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         }

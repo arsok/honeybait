@@ -1,4 +1,4 @@
-// Public test keys for decoys. No real account uses them.
+// Public test keys. No real account uses them.
 import Foundation
 
 enum DecoyFixtures {
@@ -92,7 +92,7 @@ enum DecoyFixtures {
     """
     static let gpg = """
     -----BEGIN PGP PRIVATE KEY BLOCK-----
-    
+
     lFgEawgBPxYJKwYBBAHaRw8BAQdAVMVFosRczNKaDq/4u1PfAl5430lY9tGwgXFJ
     dygUPtYAAP9ZFLNuP+lgOZy2ssvgVLk4eNHHeK9rMwNGU5ldyKK7DBDatDBPcGVy
     YXRpb25zIEJhY2t1cCA8b3BzQHNlcnZpY2VzLmV4YW1wbGUuaW52YWxpZD6IkAQT

@@ -18,8 +18,13 @@ struct ServiceUpdate: Sendable {
     var response: Reply?
     var phase: Phase
     var note: String
+    /// The running service is from another version, so only a new installation helps.
+    var outdated = false
 }
-/// Caches signature checks per run. The XPC connection still enforces the helper's exact signature.
+private struct OutdatedService: LocalizedError {
+    let errorDescription: String? = "The background service is from another build. Enable it again on the Setup tab."
+}
+/// Reads this app's own code hash once per run.
 actor RegistrationReader {
     private var expected: String?
     func status(mach: String) -> ServiceStatus {
@@ -56,8 +61,12 @@ actor Connection {
             DispatchQueue.global().asyncAfter(deadline: .now() + 5) { pending.finish(.failure(Issue("The background service didn't reply. Try again."))) }
             monitor.exchange(data) { pending.finish(.success($0)) }
         }
+        // A service from another version answers with nothing.
+        guard !bytes.isEmpty else { throw OutdatedService() }
         guard bytes.count <= 1048576 else { throw Issue("The background service sent a reply that was too large. Try again.") }
-        return try JSONDecoder().decode(Reply.self, from: bytes)
+        let reply = try JSONDecoder().decode(Reply.self, from: bytes)
+        guard reply.version == Request.protocolVersion else { throw OutdatedService() }
+        return reply
     }
     enum Presence: Sendable { case ready, silent, absent }
     /// Tells a service that is still starting from one that this build can't pass on.
@@ -65,13 +74,13 @@ actor Connection {
         // macOS never starts a service that is off in Login Items.
         guard await registration.status(mach: config.mach) == .granted,
               SMAppService.statusForLegacyPlist(at: config.launchPlist) != .requiresApproval else { return .absent }
-        let reply: Reply? = await withTaskCancellationHandler {
-            try? await send(request)
-        } onCancel: {
-            Task { await self.disconnect() }
+        do {
+            _ = try await withTaskCancellationHandler { try await send(request) } onCancel: { Task { await self.disconnect() } }
+            return .ready
+        } catch {
+            disconnect()
+            return error is OutdatedService ? .absent : .silent
         }
-        guard let reply else { disconnect(); return .silent }
-        return reply.version == Request.protocolVersion ? .ready : .absent
     }
     /// Returns true once the background service pins the request's successor.
     func handOff(_ request: Request) async -> Bool {
@@ -83,7 +92,7 @@ actor Connection {
     func poll(_ request: Request, retry: Bool, reconnect: Bool) async -> ServiceUpdate {
         if retry || reconnect { disconnect() }
         let status = await registration.status(mach: config.mach)
-        var update = ServiceUpdate(status: status, phase: .connecting, note: "Checking monitoring access…")
+        var update = ServiceUpdate(status: status, phase: .connecting, note: "Starting monitoring…")
         guard status == .granted else {
             disconnect()
             update.phase = request.paused ? .paused : .unavailable
@@ -93,19 +102,16 @@ actor Connection {
         // On a failed connection keep the registration: reconnect and report the result.
         do {
             let reply = try await send(request)
-            guard reply.version == Request.protocolVersion else {
-                throw Issue("The background service is from another build. Enable it again on the Setup tab.")
-            }
             guard reply.revision == request.revision else { throw Issue("The background service is out of step with honeybait. Try again.") }
             return ServiceUpdate(status: .granted, response: reply, phase: reply.phase, note: reply.note)
         } catch {
             disconnect()
             let e = error as NSError
             log.error("Monitor connection failed: \(e.domain, privacy: .public) \(e.code): \(e.localizedDescription, privacy: .private)")
-            // A timeout says nothing about the registration or Full Disk Access.
+            // A timeout says nothing about the registration.
             update.status = await registration.status(mach: config.mach)
             update.phase = request.paused ? .paused : .unavailable
-            if update.status == .granted { update.note = e.localizedDescription }
+            if update.status == .granted { update.note = e.localizedDescription; update.outdated = error is OutdatedService }
             return update
         }
     }

@@ -2,7 +2,7 @@ import Foundation
 import CryptoKit
 
 /// BIP-39 English word list. SHA-256 of the newline-separated list: 2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda
-/// Decoy phrases only: never put funds behind them.
+/// The phrases are fake. Never keep money in their wallets.
 enum RecoveryPhrase {
     static func make(entropy: Data) throws -> String {
         guard entropy.count == 16, words.count == 2048 else { throw Issue("Invalid recovery phrase entropy or dictionary.") }
@@ -12,22 +12,6 @@ enum RecoveryPhrase {
         return stride(from: 0, to: 132, by: 11).map { start in
             words[bits[start..<start+11].reduce(0) { ($0 << 1) | $1 }]
         }.joined(separator: " ")
-    }
-
-    /// Checks for twelve list words with a valid checksum, as make(entropy:) writes them.
-    static func isWellFormed(_ phrase: String) -> Bool {
-        let parts = phrase.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 12, words.count == 2048 else { return false }
-        var bits: [Int] = []
-        for part in parts {
-            guard let index = words.firstIndex(of: part) else { return false }
-            bits += (0..<11).reversed().map { (index >> $0) & 1 }
-        }
-        let entropy = stride(from: 0, to: 128, by: 8).map { start in
-            UInt8(bits[start..<start+8].reduce(0) { ($0 << 1) | $1 })
-        }
-        let checksum = bits[128..<132].reduce(0) { ($0 << 1) | $1 }
-        return Int(firstSHA256Byte(entropy) >> 4) == checksum
     }
 
     /// BIP-39 needs only the first four bits of the hash.

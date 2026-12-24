@@ -6,23 +6,6 @@ public struct Issue: LocalizedError, Sendable {
     public init(_ note: String) { self.note = note }
     public var errorDescription: String? { note }
 }
-public struct FileKey: Codable, Sendable, Hashable {
-    public var inode: UInt64
-    public var seconds: Int64
-    public var nanos: Int64
-    public var owner: UInt32
-
-    public init(inode: UInt64, seconds: Int64, nanos: Int64, owner: UInt32) {
-        self.inode = inode; self.seconds = seconds
-        self.nanos = nanos; self.owner = owner
-    }
-    init(_ id: honeybait_identity) {
-        self.init(inode: id.inode, seconds: id.seconds, nanos: id.nanos, owner: id.owner)
-    }
-    var raw: honeybait_identity {
-        honeybait_identity(inode: inode, seconds: seconds, nanos: nanos, owner: owner)
-    }
-}
 public struct SystemIdentity: Sendable, Hashable {
     public let executable: String, signingID: String, cdhash: String
     public init(executable: String, signingID: String, cdhash: String) {
@@ -68,59 +51,107 @@ public struct Origin: Codable, Sendable, Hashable {
     public var hasCodeHash: Bool {
         cdhash.utf8.count == 40 && cdhash.allSatisfy(\.isHexDigit) && cdhash.contains { $0 != "0" }
     }
-    /// Stands in for the process of a removal or replacement, which macOS doesn't report.
-    public static let unknown = Origin(executable: "", pid: 0, pidVersion: nil, signingID: "",
-                                       teamID: "", cdhash: "", platform: false, flags: 0)
+    /// Stands in for a process that macOS didn't name.
+    public static let unknown = Origin(name: "(process unavailable)", pid: 0)
+    /// A process that macOS gives no path or signature for, so a trust rule can't cover it.
+    public init(name: String, pid: Int32) {
+        self.init(executable: name, pid: pid, pidVersion: nil, signingID: "", teamID: "", cdhash: "", platform: false, flags: 0)
+    }
     public func isBackground(matching verified: Set<SystemIdentity>) -> Bool {
         platform && trustKey != nil &&
             verified.contains(SystemIdentity(executable: executable, signingID: signingID, cdhash: cdhash))
     }
 }
-public struct OpenRecord: Codable, Sendable {
+/// A honeypot file as the background service serves it.
+public struct Decoy: Codable, Sendable, Hashable {
+    public let id: String
+    public let name: String
+    public let contents: Data
+    public let modified: Date
+    public init(id: String, name: String, contents: Data, modified: Date) {
+        self.id = id; self.name = name; self.contents = contents; self.modified = modified
+    }
+    public static func allows(name: String) -> Bool {
+        !name.isEmpty && name.utf8.count <= 255 && ![".", ".."].contains(name) && !name.contains { "/\0".contains($0) }
+    }
+}
+public struct AccessRecord: Codable, Sendable {
+    public enum Action: String, Codable, Sendable {
+        case open, change, rename, delete
+        /// Finder read the contents, as it does for a copy.
+        case copy
+    }
     public let delivery: UUID
-    public let key: FileKey
-    public let openedPath: String
+    /// Nil for the folder itself.
+    public let honeypot: String?
     public let origin: Origin
-    public let flags: Int32
+    public let action: Action
+    /// macOS refused the access before it reached honeybait.
+    public let blocked: Bool
     public let time: Date
-    public init(key: FileKey, openedPath: String, origin: Origin, flags: Int32, time: Date) {
-        self.delivery = UUID(); self.key = key; self.openedPath = openedPath; self.origin = origin; self.flags = flags; self.time = time
+    public init(honeypot: String?, origin: Origin, action: Action = .open, blocked: Bool = false, time: Date) {
+        self.delivery = UUID(); self.honeypot = honeypot; self.origin = origin; self.action = action
+        self.blocked = blocked; self.time = time
     }
 }
 public enum Category: String, Codable, Hashable, Sendable {
     case unexpected = "Unexpected open", trusted = "Trusted process", background = "System process"
-    case removed = "Honeypot removed", replaced = "Honeypot replaced"
+    case blocked = "Blocked open", listing = "Blocked listing"
+    case change = "Change attempt", rename = "Rename attempt", delete = "Delete attempt"
+    init(unexpected action: AccessRecord.Action) {
+        switch action {
+        case .open, .copy: self = .unexpected
+        case .change: self = .change
+        case .rename: self = .rename
+        case .delete: self = .delete
+        }
+    }
     /// Activity shows these names; the database stores the raw values.
     public var displayName: String {
         switch self {
         case .unexpected: return "Unexpected access"
         case .background: return "System event"
-        case .trusted, .removed, .replaced: return rawValue
+        case .blocked: return "Blocked access"
+        case .trusted, .listing, .change, .rename, .delete: return rawValue
         }
     }
-    public var alerts: Bool { self == .unexpected || isTamper }
-    public var isTamper: Bool { self == .removed || self == .replaced }
+    public var alerts: Bool {
+        switch self {
+        case .unexpected, .blocked, .change, .rename, .delete: return true
+        case .trusted, .background, .listing: return false
+        }
+    }
+    /// The process neither read nor changed the honeypot.
+    public var stopped: Bool {
+        switch self {
+        case .blocked, .listing, .change, .rename, .delete: return true
+        case .unexpected, .trusted, .background: return false
+        }
+    }
 }
-public enum FileState: String, Hashable, Sendable { case watching = "Watching", paused = "Paused", missing = "Missing", replaced = "Replaced", unavailable = "Unavailable" }
+extension String {
+    /// Works on the text alone. A file URL would look at the disk, and the honeypot folder can be slow to answer.
+    var lastPathName: String { lastIndex(of: "/").map { String(self[index(after: $0)...]) } ?? self }
+}
+extension Sequence where Element == UInt8 {
+    public var hex: String { map { String(format: "%02x", $0) }.joined() }
+}
 public struct Pot: Identifiable, Sendable, Hashable {
     public let id: String
     public let path: String
-    public let key: FileKey
     public let paused: Bool
-    public let state: FileState
-    public var name: String { URL(fileURLWithPath: path).lastPathComponent }
+    public var name: String { path.lastPathName }
 }
 public struct Activity: Identifiable, Sendable, Hashable {
     public let id: String
     public let fileID: String
     public let path: String
-    public let openedPath: String
     public let origin: Origin
     public let first: Date
     public let time: Date
     public let count: Int
     public let category: Category
-    public var name: String { URL(fileURLWithPath: path).lastPathComponent }
+    public var name: String { path.lastPathName }
 }
 public struct Rule: Identifiable, Sendable, Hashable { public let id: String; public let origin: Origin }
 public struct Snapshot: Sendable {
@@ -129,6 +160,7 @@ public struct Snapshot: Sendable {
     public var rules: [Rule] = []
     public var paused = false
     public var recreatable = 0
+    public var folder = Catalog.defaultDirectory().path
     public init() {}
 }
 public struct Recorded: Sendable {

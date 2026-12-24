@@ -6,23 +6,20 @@ import HoneybaitCore
 extension HoneybaitCore.Category {
     var symbol: String {
         switch self {
-        case .unexpected, .removed, .replaced: "exclamationmark.triangle.fill"
+        case .unexpected, .blocked, .change, .rename, .delete: "exclamationmark.triangle.fill"
+        case .listing: "hand.raised"
         case .trusted: "checkmark.shield"
         case .background: "gearshape"
         }
     }
-    var tint: Color {
-        switch self {
-        case .unexpected, .removed, .replaced: .red
-        case .trusted, .background: .secondary
-        }
-    }
+    var tint: Color { alerts ? .red : .secondary }
 }
 
 struct ActivityView: View {
     @ObservedObject var model: AppModel
     @Binding var sort: [KeyPathComparator<Activity>]
     var active = true
+    var animated = true
     var showHoneypot: (String) -> Void = { _ in }
     var honeypotsOpen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -64,13 +61,11 @@ struct ActivityView: View {
                     .lineLimit(1)
                 }.width(min: 124, ideal: 134, max: .infinity)
                 TableColumn(Text("Process").font(.callout.weight(.medium))) { e in
-                    Text(AlertWording.process(e)).font(.body).lineLimit(1).truncationMode(.middle)
-                        .foregroundStyle(e.category.isTamper ? HoneyAppearance.secondaryInk : Color.primary)
+                    Text(e.origin.name).font(.body).lineLimit(1).truncationMode(.middle)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }.width(min: 96, ideal: 140, max: .infinity)
             }
             .tableStyle(.inset)
-            // No honeypot, no menu: a context menu hides what it can't do, so its one item is never dimmed.
             .contextMenu(forSelectionType: String.self) { ids in
                 if honeypotsOpen, let id = ids.first,
                    let event = model.data.events.first(where: { $0.id == id }),
@@ -78,7 +73,7 @@ struct ActivityView: View {
                     Button("Show Honeypot") { showHoneypot(pot.id) }
                 }
             }
-            .background { ActivityHeaderEdges(active: active && !empty).allowsHitTesting(false).accessibilityHidden(true) }
+            .background { ActivityHeaderEdges(active: active && !empty, rows: ordered.count).allowsHitTesting(false).accessibilityHidden(true) }
             .tint(HoneyAppearance.accent)
             .alternatingRowBackgrounds(.disabled)
             .scrollContentBackground(.hidden)
@@ -97,7 +92,7 @@ struct ActivityView: View {
         .opacity(empty ? 0 : 1)
         .allowsHitTesting(!empty)
         .accessibilityHidden(empty)
-        .animation(reduceMotion ? nil : Animation.easeInOut(duration: 0.24), value: empty)
+        .animation(animated && !reduceMotion ? Animation.easeInOut(duration: 0.24) : nil, value: empty)
         .accessibilityIdentifier("honeybait.activity")
     }
 }
@@ -106,7 +101,7 @@ struct EmptyActivity: View {
     @ObservedObject var model: AppModel
     var honeypotsOpen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var monitoredCount: Int { model.visiblePots.filter { $0.state == .watching }.count }
+    private var monitoredCount: Int { model.visiblePots.filter { !$0.paused }.count }
     private var monitoring: Bool { model.monitorPresentation.status == .monitoring }
 
     var body: some View {
@@ -176,7 +171,7 @@ enum EmptyActivityLayout {
     }
     /// The last step's line to the top of the button capsules.
     static var actionsTop: CGFloat { gap }
-    /// Cut to its strokes, so its frame is exactly the visible ink.
+    /// Cropped to its strokes.
     static let pulse: NSImage = strokes(of: "waveform.path.ecg")
 
     private static func strokes(of name: String) -> NSImage {
@@ -223,9 +218,9 @@ private struct TestAlertButton: View {
     @ObservedObject var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var title: String { model.testingAlert ? EmptyActivityWording.testing : EmptyActivityWording.test }
-    /// The button keeps its look through a quiet re-check, and testAlert ignores a click until access is verified.
+    /// The button keeps its look through a quiet re-check, and testAlert ignores a click until monitoring is verified.
     private var shownEnabled: Bool {
-        model.canTestAlert || (model.quietRecheck && model.data.pots.contains { $0.state == .watching })
+        model.canTestAlert || (model.quietRecheck && model.data.pots.contains { !$0.paused })
     }
 
     var body: some View {
@@ -300,8 +295,7 @@ struct ActivityInspector: View {
     @ObservedObject var model: AppModel
     var showHoneypot: (String) -> Void = { _ in }
     var honeypotsOpen = false
-    @State private var confirmingTrust = false
-    /// The switch moves at once and the stored rule follows. An unconfirmed value slides back.
+    /// The switch moves at once, before the store saves the rule. If the save fails, it moves back.
     @State private var pending: PendingTrust?
     @State private var detailsPosition = ScrollPosition(edge: .top)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -324,29 +318,23 @@ struct ActivityInspector: View {
                             .transition(change)
                     }
                     Divider()
-                    ScrollView {
+                    DetailsScroll(position: $detailsPosition) {
                         ZStack(alignment: .topLeading) {
                             details(e)
                                 .id(e.id)
                                 .transition(change)
                         }
-                        .background { DetailsEdgeFade().allowsHitTesting(false).accessibilityHidden(true) }
                     }
-                    .scrollPosition($detailsPosition)
-                    .scrollIndicators(.automatic, axes: .vertical)
-                    // A removal or replacement has no process to trust.
-                    if !e.category.isTamper {
-                        Divider()
-                        ZStack {
-                            trustRow(e)
-                                .id(e.id)
-                                .transition(change)
-                        }
-                        .padding(14)
+                    Divider()
+                    ZStack {
+                        trustRow(e)
+                            .id(e.id)
+                            .transition(change)
                     }
+                    .padding(14)
                 }
                 .transition(.opacity)
-            } else {
+            } else if !model.data.events.isEmpty {
                 Text("Event details will appear here.")
                     .font(.callout)
                     .foregroundStyle(HoneyAppearance.secondaryInk)
@@ -358,11 +346,8 @@ struct ActivityInspector: View {
         .animation(reduceMotion ? nil : LiquidMotion.surface, value: model.chosen?.id)
         .accessibilityIdentifier("honeybait.eventDetails")
         .task(id: pending) {
-            // Confirming keeps the switch on while the store saves the rule.
             guard pending != nil else { return }
-            repeat {
-                do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
-            } while confirmingTrust
+            do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
             pending = nil
         }
         .onChange(of: model.chosen?.id) { _, _ in
@@ -385,8 +370,8 @@ struct ActivityInspector: View {
             .font(.body.weight(.medium))
             VStack(alignment: .leading, spacing: 4) {
                 Text("Process").font(.callout).foregroundStyle(HoneyAppearance.secondaryInk)
-                SelectableText(AlertWording.process(e), color: processColor(e), lines: 1)
-                    .copyable(AlertWording.process(e))
+                SelectableText(e.origin.name, lines: 1)
+                    .copyable(e.origin.name)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -395,69 +380,41 @@ struct ActivityInspector: View {
 
     private func details(_ e: Activity) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            // A context menu never holds the only way to a command, so Show Honeypot is here too.
             let pot = model.honeypot(for: e)
             field("Monitored path", e.path, jump: FieldJump(help: "Show Honeypot", identifier: "honeybait.showHoneypot",
                                                           available: pot != nil && honeypotsOpen) {
                 guard let pot else { return }
                 showHoneypot(pot.id)
             })
-            if e.category.isTamper {
-                field("Detected", e.time.formatted(date: .abbreviated, time: .standard))
-                if let note = AlertWording.tamperNote(e.category, placedAgain: pot != nil) {
-                    Text(note).font(.callout).foregroundStyle(HoneyAppearance.secondaryInk)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-                if e.openedPath != e.path { field("Opened path", e.openedPath) }
-                let history = OpenHistory(of: e, in: model.data.events)
-                field("First opened", history.first.formatted(date: .abbreviated, time: .standard))
-                field("Last opened", history.last.formatted(date: .abbreviated, time: .standard))
-                field("Times opened", String(history.count))
-                Divider()
-                Text("Process details").font(.body.weight(.medium))
-                field("PID", String(e.origin.pid))
-                field("Executable", e.origin.executable, jump: FieldJump.finder(e.origin.executable))
-                field("Signing ID", e.origin.signingID.isEmpty ? "Unavailable" : e.origin.signingID)
-                if !e.origin.teamID.isEmpty { field("Team ID", e.origin.teamID) }
-            }
+            let history = OpenHistory(of: e, in: model.data.events)
+            let stopped = e.category.stopped
+            field(stopped ? "First attempt" : "First opened", history.first.formatted(date: .abbreviated, time: .standard))
+            field(stopped ? "Last attempt" : "Last opened", history.last.formatted(date: .abbreviated, time: .standard))
+            field(stopped ? "Attempts" : "Times opened", String(history.count))
+            Divider()
+            Text("Process details").font(.body.weight(.medium))
+            field("PID", String(e.origin.pid))
+            field("Executable", e.origin.executable, jump: FieldJump.finder(e.origin.executable))
+            field("Signing ID", e.origin.signingID.isEmpty ? "Unavailable" : e.origin.signingID)
+            if !e.origin.teamID.isEmpty { field("Team ID", e.origin.teamID) }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(20)
     }
-    private func processColor(_ e: Activity) -> NSColor {
-        if e.category.isTamper { return NSColor.secondaryLabelColor }
-        return NSColor.labelColor
-    }
-    private func trustMessage(_ origin: Origin) -> String {
-        "You won't get alerts when \(origin.name) opens a honeypot."
-    }
-
     private func isTrusted(_ key: String) -> Bool {
         model.data.rules.contains { $0.id == key }
     }
     private func flipTrust(_ e: Activity, on: Bool) {
         guard let key = e.origin.ruleKey, model.chosen?.id == e.id, model.canEditLocalRecords else { return }
         pending = PendingTrust(event: e.id, trusted: !on)
-        if !on { confirmTrust(e) }
-        else { model.mutate(.records) { try await $0.revoke(key) } }
-    }
-    private func confirmTrust(_ e: Activity) {
-        confirmingTrust = true
-        Task {
-            let trusted = await WindowAlerts.shared.ask(WindowAlert(
-                title: "Trust this process?", message: trustMessage(e.origin),
-                action: "Trust Process", cancel: "Cancel"))
-            if trusted { model.mutate(.records) { try await $0.trust(event: e.id) } } else { pending = nil }
-            confirmingTrust = false
+        model.mutate(.records) { store in
+            if on { try await store.revoke(key) } else { try await store.trust(event: e.id) }
         }
     }
 
-    /// The text states the stored rule, so it changes when the store saves or removes the trust, never while the confirmation is open.
     private func trustRow(_ e: Activity) -> some View {
         let key = e.origin.ruleKey
-        let stored = key.map(isTrusted) ?? false
-        let on = pending.flatMap { $0.event == e.id ? $0.trusted : nil } ?? stored
-        let detail = stored ? TrustWording.on : TrustWording.off
+        let on = pending.flatMap { $0.event == e.id ? $0.trusted : nil } ?? key.map(isTrusted) ?? false
+        let detail = on ? TrustWording.on : TrustWording.off
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         return HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: TrustSentences.gap) {
@@ -471,7 +428,7 @@ struct ActivityInspector: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            // Without a reported path (too long for the event) there is nothing to trust.
+            // A trust rule needs the path of the process.
             LiquidSwitch(title: "Trust process", isOn: on) { flipTrust(e, on: on) }
                 .disabled(key == nil || !model.canEditLocalRecords)
                 .accessibilityIdentifier("honeybait.trustToggle")
@@ -492,9 +449,8 @@ struct ActivityInspector: View {
     }
 }
 
-/// On and off differ from the first word, so they can't be mistaken for each other.
 enum TrustWording {
-    static let on = "Alerts disabled for this process.\nTurn off to resume its alerts."
+    static let on = "All alerts are disabled for this process.\nTurn off to resume its alerts."
     static let off = "You get an alert when this process opens a honeypot.\nTurn on to mute its alerts."
 }
 
@@ -625,10 +581,17 @@ struct FieldJump {
     let available: Bool
     let action: () -> Void
 
-    static func finder(_ path: String, identifier: String = "honeybait.revealExecutable") -> FieldJump {
-        FieldJump(help: "Show in Finder", identifier: identifier,
-                  available: !path.isEmpty && FileManager.default.fileExists(atPath: path)) {
-            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    static func finder(_ path: String) -> FieldJump {
+        finder(path, identifier: "honeybait.revealExecutable",
+               available: !path.isEmpty && FileManager.default.fileExists(atPath: path))
+    }
+    /// Only an active honeypot has a file, so this needs no look at the disk.
+    static func honeypot(_ pot: Pot, status: HoneypotPresentation.Status) -> FieldJump {
+        finder(pot.path, identifier: "honeybait.revealHoneypot", available: status == .active)
+    }
+    private static func finder(_ path: String, identifier: String, available: Bool) -> FieldJump {
+        FieldJump(help: "Show in Finder", identifier: identifier, available: available) {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path, isDirectory: false)])
         }
     }
 }
@@ -652,6 +615,25 @@ struct FieldJumpButton: View {
         .help(jump.help)
         .accessibilityLabel(jump.help)
         .accessibilityIdentifier(jump.identifier)
+    }
+}
+
+/// Stays enabled under an alert and on a hidden page: a disabled ScrollView drops its scroll bar, and the text moves.
+struct DetailsScroll<Content: View>: View {
+    @Binding var position: ScrollPosition
+    @ViewBuilder let content: Content
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        ScrollView {
+            content
+                .environment(\.isEnabled, enabled)
+                // At rest the content's 20 pt padding keeps the text clear of the fade.
+                .background { DetailsEdgeFade().allowsHitTesting(false).accessibilityHidden(true) }
+        }
+        .scrollPosition($position)
+        .scrollIndicators(.automatic, axes: .vertical)
+        .environment(\.isEnabled, true)
     }
 }
 

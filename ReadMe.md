@@ -23,7 +23,7 @@ Nothing you use should ever open them. If a process does, you get an alert and s
 ## What it does
 
 - **15 honeypots** sit in `~/secrets` from the start: SSH, GPG, age and TLS keys, an `.env`, a wallet keystore and recovery phrase, Chrome and Firefox password files;
-- **In case of unexpected access**, honeybait alerts you, giving the process's name, PID, path and signing details;
+- **In case of unexpected access, copying, changing, renaming or deleting**, honeybait alerts you, giving the process's name, PID, path and signing details;
 - **Apple System processes** are checked for Apple's signature to avoid false-positive alerts;
 - **Trust** a process you expect, like your backup app, and its alerts stop.
 
@@ -42,9 +42,9 @@ Downloads and installs the latest release into Applications.
 <br>
 
 **Manual installation (DMG):**
-1. Download the latest [Honeybait release](https://github.com/arsok/honeybait/releases/latest);
-2. Open the DMG and drag Honeybait to Applications;
-3. Launch Honeybait.
+1. Download the latest [honeybait release](https://github.com/arsok/honeybait/releases/latest);
+2. Open the DMG and drag honeybait to Applications;
+3. Launch honeybait.
 
 **Build from source (requires Xcode Command Line Tools):**
 
@@ -54,14 +54,14 @@ cd honeybait
 bash scripts/local-build-and-install.sh
 ```
 
-Builds and installs Honeybait locally.  
+Builds honeybait and installs it into Applications.
 
 If macOS blocks the first launch, open **System Settings → Privacy & Security** and click **Open Anyway**.
 </details>
 
 #### After launch:
 1. Click **Enable Background Service** and enter your password;
-2. Click **Open System Settings** and turn on honeybait in **Full Disk Access**;
+2. Click **Allow** when macOS asks about network volume access;
 3. Allow notifications, then click **Test Alert** to see one.
 
 > [!TIP]
@@ -69,18 +69,18 @@ If macOS blocks the first launch, open **System Settings → Privacy & Security*
 
 ### Permissions
 
-honeybait asks for a few things during setup, each for one reason:
+honeybait asks for these during setup:
 
-- **Background Service** monitors your honeypots. It runs Apple's [`eslogger`](https://keith.github.io/xcode-man-pages/eslogger.1.html), which needs administrator rights;
-- **Full Disk Access** lets honeybait see which process opened a honeypot;
+- **Background Service** lets honeybait monitor your honeypots and see which process touches them;
+- **Network Volumes** lets honeybait keep the honeypots in their own folder, apart from your files;
 - **Notifications** are optional. They let alerts reach you while the window is closed;
 - **Launch at Login** is optional and off by default.
 
-Nothing leaves your Mac. honeybait has no account or analytics, and the app itself connects to the internet only to check GitHub for updates.
+Nothing leaves your Mac. honeybait has no account or analytics, and connects to the internet only to check GitHub for updates.
 
 ## Safety
 
-- **Your files stay yours.** honeybait writes only its own honeypots. It never overwrites or moves a file it didn't create, and picks a free name when one is already in use;
+- **Your files stay yours.** honeybait writes only its own honeypots when monitoring is on. It never overwrites or moves a file it didn't create, and picks a free name when one is already in use;
 - **Every honeypot is fake.** The keys are public test keys or random values.
 
 ## License

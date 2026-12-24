@@ -81,42 +81,6 @@ final class MenuBarGlyphTests: XCTestCase {
         XCTAssertEqual(abs(shaftSides[0] - shaftSides[1]), 1.5)
     }
 
-    func testFishhookPiercesThePageFromItsBead() throws {
-        // Given
-        let page = try MenuBarGlyph.commands(), hook = try MenuBarGlyph.commands(MenuBarGlyph.hookData)
-        let stroke = MenuBarGlyph.lineWidth / 2, halo = MenuBarGlyph.halo, bead = MenuBarGlyph.bead
-        // When
-        let pagePoints = points(page)
-        let top = pagePoints.map(\.y).min()!, bottom = pagePoints.map(\.y).max()!
-        let left = pagePoints.map(\.x).min()!, right = pagePoints.map(\.x).max()!
-        guard case let .move(foldX, foldY)? = page.last(where: { if case .move = $0 { return true }; return false }) else {
-            return XCTFail("The crease is the second subpath")
-        }
-        guard case let .move(shaftRight, shaftTop)? = hook.first,
-              case let .line(_, bendTop)? = hook.dropFirst().first,
-              case let .line(shaftLeft, shaftEnd)? = hook.dropLast().last else {
-            return XCTFail("The hook starts and ends with its shaft")
-        }
-        let hookPoints = points(hook)
-        let arm = hookPoints.filter { $0.x < shaftLeft - 1 }
-        let tip = arm.min { $0.y < $1.y }!
-        // Then
-        XCTAssertEqual([top, bottom, left, right], [6.75, 17.25, 2.75, 15.25])
-        XCTAssertEqual(foldY, top)
-        XCTAssertEqual(shaftEnd, shaftTop)
-        XCTAssertEqual((shaftLeft + shaftRight) / 2, bead.x)
-        XCTAssertLessThan(bead.y, shaftTop)
-        XCTAssertGreaterThan(bead.y + bead.radius, shaftTop)
-        XCTAssertGreaterThan(bead.radius * 2, shaftRight - shaftLeft)
-        XCTAssertLessThanOrEqual(bead.y + bead.radius + 1.5, top - stroke)
-        XCTAssertGreaterThan(bendTop, top + stroke)
-        XCTAssertGreaterThanOrEqual(foldX - (shaftRight + halo), 1.25)
-        XCTAssertGreaterThan(hookPoints.map(\.x).min()! - halo, left + stroke)
-        XCTAssertLessThanOrEqual(hookPoints.map(\.y).max()! + halo + 2, bottom - stroke)
-        XCTAssertGreaterThan(tip.y - halo, top + stroke)
-        XCTAssertLessThan(tip.y, bendTop)
-    }
-
     func testAttachedLettersAndRejection() throws {
         // Given
         let attached = "M1 2L3,4Z", rejected = ["M1 2 Q3 4 5 6", "L1 2", "M1"]

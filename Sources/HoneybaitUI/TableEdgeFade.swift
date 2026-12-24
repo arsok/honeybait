@@ -5,15 +5,19 @@ import SwiftUI
 /// Masks the table's own layer, so rows fade under the header and at the bottom only as far as they have scrolled.
 /// macOS 26 draws no scroll edge effect while a page fades, and the mask still hides rows under the header.
 @MainActor final class TableEdgeFade {
+    private let hidesLastSeparator: Bool
     private let fade = CAGradientLayer()
     private weak var table: NSTableView?
     private var observers: [NSObjectProtocol] = []
+
+    init(hidesLastSeparator: Bool = false) { self.hidesLastSeparator = hidesLastSeparator }
 
     func attach(_ table: NSTableView) {
         if self.table !== table {
             remove()
             self.table = table
             watch(table, NSView.frameDidChangeNotification)
+            if hidesLastSeparator { watch(table, NSTableView.selectionDidChangeNotification) }
             if let clipView = table.enclosingScrollView?.contentView {
                 watch(clipView, NSView.boundsDidChangeNotification)
                 watch(clipView, NSView.frameDidChangeNotification)
@@ -51,7 +55,8 @@ import SwiftUI
         let bottomDepth: CGFloat = min(DetailsEdgeFade.Probe.bottom, max(0, below))
         table.wantsLayer = true
         guard let layer = table.layer, layer.mask == nil || layer.mask === fade else { return }
-        guard line != nil || bottomDepth > 0 else {
+        let separator = lastSeparator(of: table, in: visible)
+        guard line != nil || bottomDepth > 0 || separator != nil else {
             clear(layer)
             return
         }
@@ -60,7 +65,7 @@ import SwiftUI
         let hidden: CGFloat = (line ?? visible.minY) - visible.minY
         let floor: CGFloat = height - insets.bottom
         let stops = Self.stops(height: height, hidden: line == nil ? nil : hidden, topDepth: topDepth,
-                               floor: floor, bottomDepth: bottomDepth)
+                               floor: floor, bottomDepth: bottomDepth, separator: separator)
         // Find the layer's top end, whichever way the layer flips.
         let top = table.convertToLayer(NSPoint(x: visible.midX, y: visible.minY))
         let bottom = table.convertToLayer(NSPoint(x: visible.midX, y: visible.maxY))
@@ -76,9 +81,20 @@ import SwiftUI
         CATransaction.commit()
     }
 
+    /// The last row's separator has no row below it. A selected row keeps its full highlight.
+    private func lastSeparator(of table: NSTableView, in visible: NSRect) -> Range<CGFloat>? {
+        let last: Int = table.numberOfRows - 1
+        guard hidesLastSeparator, last >= 0, !table.isRowSelected(last) else { return nil }
+        let end: CGFloat = table.rect(ofRow: last).maxY - visible.minY
+        // The line is 1 pt. The second point allows for rounding.
+        let start: CGFloat = end - 2
+        guard end > 0, start < visible.height else { return nil }
+        return start..<end
+    }
+
     /// Makes a hard step from two stops at one location.
-    private static func stops(height: CGFloat, hidden: CGFloat?, topDepth: CGFloat,
-                              floor: CGFloat, bottomDepth: CGFloat) -> [(location: CGFloat, opacity: CGFloat)] {
+    private static func stops(height: CGFloat, hidden: CGFloat?, topDepth: CGFloat, floor: CGFloat,
+                              bottomDepth: CGFloat, separator: Range<CGFloat>?) -> [(location: CGFloat, opacity: CGFloat)] {
         func opacity(_ y: CGFloat) -> CGFloat {
             var value: CGFloat = 1
             if let hidden {
@@ -88,7 +104,7 @@ import SwiftUI
                     value = (y - hidden) / topDepth
                 }
             }
-            if y > floor {
+            if y > floor || separator?.contains(y) == true {
                 value = 0
             } else if bottomDepth > 0, y > floor - bottomDepth {
                 value = min(value, (floor - y) / bottomDepth)
@@ -97,6 +113,7 @@ import SwiftUI
         }
         var points: [CGFloat] = [0, height, floor, floor - bottomDepth]
         if let hidden { points += [hidden, hidden + topDepth] }
+        if let separator { points += [separator.lowerBound, separator.upperBound] }
         let sorted = Set(points.map { min(max($0, 0), height) }).sorted()
         var stops: [(location: CGFloat, opacity: CGFloat)] = []
         for point in sorted {

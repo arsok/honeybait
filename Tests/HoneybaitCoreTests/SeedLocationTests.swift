@@ -3,129 +3,86 @@ import XCTest
 @testable import HoneybaitCore
 
 final class SeedLocationTests: XCTestCase, @unchecked Sendable {
-    func testDeferredSeedAndCollision() async throws {
-        // Given
+    private func makeStore() throws -> Store {
         let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: base) }
-        let root = base.appendingPathComponent("store"), secrets = base.appendingPathComponent("secrets")
-        let store = try Store(root: root, seedDirectory: secrets)
-        // When
-        let issues = try await store.bootstrap(seed: false)
-        // Then
-        XCTAssertTrue(issues.isEmpty)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: secrets.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("honeybait").path))
-        let before = try await store.files()
-        XCTAssertTrue(before.isEmpty)
-        // Given
-        try FileManager.default.createDirectory(at: secrets, withIntermediateDirectories: false)
-        let existing = secrets.appendingPathComponent(Catalog.names[0])
-        try Data("existing".utf8).write(to: existing)
-        // When
-        let seeded = try await store.seedDefaults()
-        // Then
-        XCTAssertTrue(seeded.isEmpty)
-        let files = try await store.files()
-        XCTAssertEqual(files.count, Catalog.names.count)
-        XCTAssertEqual(Set(files.map(\.name)), Set(Catalog.names.dropFirst()).union(["id_ed25519_new.backup"]))
-        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: secrets.path)), Set(Catalog.names).union(["id_ed25519_new.backup"]))
-        XCTAssertTrue(files.allSatisfy { URL(fileURLWithPath: $0.path).deletingLastPathComponent().path == secrets.path })
-        XCTAssertEqual(try Data(contentsOf: existing), Data("existing".utf8))
-        // When
-        let again = try await store.seedDefaults()
-        // Then
-        XCTAssertTrue(again.isEmpty)
-        let unchanged = try await store.files()
-        XCTAssertEqual(files, unchanged)
+        addTeardownBlock { try? FileManager.default.removeItem(at: base) }
+        return try Store(root: base.appendingPathComponent("store"), folder: base.appendingPathComponent("secrets"))
     }
 
-    func testExistingInstallRemainsUnchanged() async throws {
+    func testFolderNamesStartWithSecretsAndNeverRepeat() {
+        // Given
+        let names = Catalog.folderNames
+        // When
+        let first = Array(names.prefix(9))
+        // Then
+        XCTAssertEqual(first, ["secrets", "my-secrets", "my_secrets", "secrets-my", "secrets_my",
+                               "my--secrets", "my__secrets", "secrets--my", "secrets__my"])
+        XCTAssertEqual(Set(names).count, names.count)
+        XCTAssertEqual(names.map(\.utf8.count).max(), 255)
+    }
+
+    func testUsedFolderStaysAfterRestart() async throws {
         // Given
         let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: base) }
-        let root = base.appendingPathComponent("store"), secrets = base.appendingPathComponent("secrets")
-        let original: [Pot]
-        do {
-            let old = try Store(root: root, seedDirectory: root.appendingPathComponent("honeybait"))
-            let failures = try await old.bootstrap()
-            XCTAssertTrue(failures.isEmpty)
-            original = try await old.files()
+        addTeardownBlock { try? FileManager.default.removeItem(at: base) }
+        func open() throws -> Store {
+            try Store(root: base.appendingPathComponent("store"), folder: base.appendingPathComponent("secrets"))
         }
-        // When
-        let store = try Store(root: root, seedDirectory: secrets)
-        let recovery = try await store.bootstrap(seed: false)
-        let seeded = try await store.seedDefaults()
-        let after = try await store.files()
-        // Then
-        XCTAssertTrue(recovery.isEmpty)
-        XCTAssertTrue(seeded.isEmpty)
-        XCTAssertEqual(after, original)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: secrets.path))
-        XCTAssertTrue(original.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
-    }
-
-    func testManualAddDoesNotOverwriteExistingFile() async throws {
-        // Given
-        let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: base) }
-        let root = base.appendingPathComponent("store"), secrets = base.appendingPathComponent("secrets")
-        let store = try Store(root: root, seedDirectory: secrets)
-        try await store.prepareSeedDirectory()
-        let path = secrets.appendingPathComponent(Catalog.names[0])
-        let original = Data("existing contents".utf8)
-        try original.write(to: path)
         do {
             // When
-            _ = try await store.add(template: Catalog.names[0], url: path)
-            XCTFail("An existing file must never be overwritten or adopted")
-        } catch {
+            let store = try open()
+            try await store.seedDefaults()
+            let same = try await store.use(folder: "secrets")
+            let moved = try await store.use(folder: "my-secrets")
+            let again = try await store.use(folder: "my-secrets")
             // Then
-            XCTAssertEqual(try Data(contentsOf: path), original)
+            XCTAssertFalse(same)
+            XCTAssertTrue(moved)
+            XCTAssertFalse(again)
         }
-        let files = try await store.files()
-        XCTAssertTrue(files.isEmpty)
-    }
-    func testRepairPlacesAMissingDefaultAgainButNotADeletedOne() async throws {
-        // Given
-        let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: base) }
-        let secrets = base.appendingPathComponent("secrets")
-        let store = try Store(root: base.appendingPathComponent("store"), seedDirectory: secrets)
-        _ = try await store.bootstrap()
-        let third = try await store.files()[2]
-        try FileManager.default.removeItem(at: URL(fileURLWithPath: third.path))
         // When
-        let issues = try await store.repairHoneypots()
+        let snapshot = try await open().snapshot()
         // Then
-        XCTAssertTrue(issues.isEmpty, issues.joined(separator: "\n"))
-        let repaired = try await store.files()
-        XCTAssertEqual(Set(repaired.map(\.name)), Set(Catalog.names))
-        XCTAssertTrue(repaired.allSatisfy { $0.state == .watching })
-        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: secrets.path)), Set(Catalog.names))
-        // When
-        try await store.deleteHoneypot(third.id)
-        _ = try await store.repairHoneypots()
-        _ = try await store.seedDefaults()
-        // Then
-        let after = try await store.files()
-        XCTAssertFalse(after.contains { $0.id == third.id })
-        XCTAssertFalse(FileManager.default.fileExists(atPath: third.path))
+        let folder = base.appendingPathComponent("my-secrets").path
+        XCTAssertEqual(snapshot.folder, folder)
+        XCTAssertEqual(snapshot.pots.first?.path, folder + "/" + Catalog.names[0])
     }
 
-    func testExplicitCustomRenameSurvivesRepair() async throws {
+    func testDefaultsReturnOnLaunchUnlessDeletedFromApp() async throws {
         // Given
-        let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: base) }
-        let secrets = base.appendingPathComponent("secrets")
-        let store = try Store(root: base.appendingPathComponent("store"), seedDirectory: secrets)
-        _ = try await store.bootstrap()
+        let store = try makeStore()
+        try await store.seedDefaults()
+        let files = try await store.files()
+        try await store.rename(files[1].id, to: "renamed.old")
+        try await store.deleteHoneypot(files[1].id)
+        try await store.deleteHoneypot(files[2].id)
+        // When
+        try await store.seedDefaults()
+        let after = try await store.files()
+        let offered = try await store.recreatableCount()
+        // Then
+        XCTAssertEqual(after.map(\.name), Catalog.names.filter { ![files[1].name, files[2].name].contains($0) })
+        XCTAssertEqual(offered, 2)
+        // When
+        try await store.recreateDefaults()
+        let restored = try await store.files()
+        let none = try await store.recreatableCount()
+        // Then
+        XCTAssertEqual(Set(restored.map(\.name)), Set(Catalog.names))
+        XCTAssertEqual(none, 0)
+    }
+
+    func testRenamedDefaultIsNotAddedAgain() async throws {
+        // Given
+        let store = try makeStore()
+        try await store.seedDefaults()
         let file = try await store.files()[0]
         try await store.rename(file.id, to: "id_ed25519-2.backup")
         // When
-        _ = try await store.repairHoneypots()
+        try await store.seedDefaults()
         // Then
         let files = try await store.files()
+        XCTAssertEqual(files.count, Catalog.names.count)
         XCTAssertEqual(files.first { $0.id == file.id }?.name, "id_ed25519-2.backup")
     }
-
 }
