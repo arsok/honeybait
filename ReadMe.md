@@ -22,12 +22,14 @@ Nothing you use should ever open them. If a process does, you get an alert and s
 
 ## What it does
 
-- **15 honeypots** sit in `~/secrets` from the start: SSH, GPG, age and TLS keys, an `.env`, a wallet keystore and recovery phrase, Chrome and Firefox password files;
+- **Typical honeypots** sit in `~/secrets` and `~/.ssh` from the start: age, TLS, SSH and GPG keys, an `.env`, npm, GitHub, AWS and Kubernetes credentials, an AI tool config, a wallet keystore and recovery phrase, Chrome and Firefox password files;
 - **In case of unexpected access, copying, changing, renaming or deleting**, honeybait alerts you, giving the process's name, PID, path and signing details;
 - **Apple System processes** are checked for Apple's signature to avoid false-positive alerts;
 - **Trust** a process you expect, like your backup app, and its alerts stop.
 
 ## Get it
+
+honeybait needs macOS 26 or later and a Mac with Apple silicon.
 
 ### Open **Terminal** and run:
 
@@ -80,7 +82,7 @@ Nothing leaves your Mac. honeybait has no account or analytics, and connects to 
 
 ## Safety
 
-- **Your files stay yours.** honeybait writes only its own honeypots when monitoring is on. It never overwrites or moves a file it didn't create, and picks a free name when one is already in use;
+- **Your files stay yours.** honeybait writes only its own honeypots and the two links to them, and only while monitoring is on. It never overwrites or moves a file it didn't create, and picks a free name when one is already in use;
 - **Every honeypot is fake.** The keys are public test keys or random values.
 
 ## License

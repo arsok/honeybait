@@ -64,22 +64,3 @@ final class AlertWordingTests: XCTestCase {
         XCTAssertEqual(unexpectedName, "Unexpected access")
     }
 }
-
-final class EmptyActivityWordingTests: XCTestCase {
-    func testSaysHowHoneybaitWorks() {
-        // Given
-        let many = 4, one = 1
-        // When
-        let manySteps = EmptyActivityWording.steps(monitored: many)
-        let oneStep = EmptyActivityWording.steps(monitored: one)
-        // Then
-        XCTAssertEqual(manySteps,
-                       ["honeybait placed 4 fake secret files on this Mac;",
-                        "Nothing you use should ever open them;",
-                        "If a process does, you get an alert and see it here."])
-        XCTAssertEqual(oneStep,
-                       ["honeybait placed 1 fake secret file on this Mac;",
-                        "Nothing you use should ever open it;",
-                        "If a process does, you get an alert and see it here."])
-    }
-}

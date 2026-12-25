@@ -44,7 +44,7 @@ final class RenameManagementTests: XCTestCase, @unchecked Sendable {
         try await reopened.seedDefaults()
         // Then
         let snapshot = try await reopened.snapshot()
-        XCTAssertEqual(snapshot.pots.count, 14)
+        XCTAssertEqual(snapshot.pots.count, 19)
         XCTAssertEqual(snapshot.events.count, 2)
     }
 }

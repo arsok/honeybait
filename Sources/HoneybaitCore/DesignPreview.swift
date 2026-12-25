@@ -4,7 +4,7 @@ import Foundation
 extension Snapshot {
     public static var designPreview: Snapshot {
         var result = Snapshot()
-        let names = ["wallet-private-key.export.txt", "id_ed25519.backup", "logins.backup.json", "long-server-credential-backup.pem"]
+        let names = ["wallet-private-key.export.txt", "id_ed25519", "logins.json", "long-server-credential-backup.pem"]
         result.pots = names.enumerated().map { index, name in
             Pot(id: "preview-file-\(index)", path: "/Users/preview/secrets/\(name)",
                 paused: index == 2)

@@ -8,6 +8,7 @@ struct UnexpectedAccessWarning: View {
     let waiting: Int
     let review: () -> Void
     let dismiss: () -> Void
+    let dismissAll: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
     static let bandHeight: CGFloat = 64
@@ -42,6 +43,13 @@ struct UnexpectedAccessWarning: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
+                // On the left, so Dismiss stays under the pointer when more alerts arrive.
+                if waiting > 0 {
+                    Button("Dismiss All", action: dismissAll)
+                        .modifier(GlassActionStyle())
+                        .transition(.scale(scale: 0.6, anchor: .trailing).combined(with: .opacity))
+                        .accessibilityIdentifier("honeybait.dismissAll")
+                }
                 Button("Dismiss", action: dismiss)
                     .modifier(GlassActionStyle())
                 Button("View Event", action: review)
@@ -49,6 +57,7 @@ struct UnexpectedAccessWarning: View {
             }
             .controlSize(.regular)
             .fixedSize()
+            .animation(reduceMotion ? nil : LiquidMotion.drop, value: waiting > 0)
         }
         .padding(.horizontal, 12)
         .frame(height: 48)

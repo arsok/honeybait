@@ -45,6 +45,9 @@ main() {
     sudo=''
     detach=''
     macos=$(sw_vers -productVersion)
+    [ "${macos%%.*}" -ge 26 ] || die "$NAME needs macOS 26 or later"
+    # uname reports x86_64 in a Terminal that runs under Rosetta.
+    [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || die "$NAME needs a Mac with Apple silicon"
     staged="/Applications/.$NAME-new.$$"
     backup="/Applications/.$NAME-old.$$"
     tmp=$(mktemp -d)

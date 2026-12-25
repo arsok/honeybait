@@ -90,7 +90,11 @@ struct PotsView: View {
                         guard let id else { return }
                         model.addedPot = nil
                         selection = id
-                        withAnimation(LiquidMotion.surface) { proxy.scrollTo(id, anchor: .top) }
+                        // The list has the new row only after this update.
+                        Task { @MainActor in
+                            await Task.yield()
+                            withAnimation(LiquidMotion.surface) { proxy.scrollTo(id, anchor: .center) }
+                        }
                     }
                     // The callout band changes the list's insets but not its scroll offset, so scroll the first row back to the top.
                     .onChange(of: model.warningEvent != nil) { _, _ in
@@ -228,6 +232,8 @@ struct PotStatusCell: View {
 struct PotInspector: View {
     let pot: Pot
     let status: HoneypotPresentation.Status
+    /// The link in ~/.ssh that leads to this honeypot.
+    let link: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var position = ScrollPosition(edge: .top)
 
@@ -256,7 +262,7 @@ struct PotInspector: View {
             .frame(maxWidth: .infinity, alignment: .leading).padding(20)
             Divider()
             VStack(alignment: .leading, spacing: 12) {
-                InspectorField(label: "Path", value: pot.path, jump: FieldJump.honeypot(pot, status: status))
+                InspectorField(label: "Path", value: pot.path, jump: FieldJump.honeypot(pot, status: status), link: link)
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(20)
         }

@@ -101,12 +101,11 @@ struct EmptyActivity: View {
     @ObservedObject var model: AppModel
     var honeypotsOpen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var monitoredCount: Int { model.visiblePots.filter { !$0.paused }.count }
     private var monitoring: Bool { model.monitorPresentation.status == .monitoring }
 
     var body: some View {
-        let steps = EmptyActivityWording.steps(monitored: monitoredCount)
-        return VStack(spacing: 0) {
+        let steps = EmptyActivityWording.steps
+        VStack(spacing: 0) {
             Image(nsImage: EmptyActivityLayout.pulse)
                 .renderingMode(.template)
                 .resizable()
@@ -129,7 +128,6 @@ struct EmptyActivity: View {
                             .frame(width: 17, alignment: .center)
                             .accessibilityHidden(true)
                         Text(steps[index])
-                            .liquidText(steps[index], alignment: .leading)
                     }
                 }
             }
@@ -326,10 +324,13 @@ struct ActivityInspector: View {
                         }
                     }
                     Divider()
-                    ZStack {
-                        trustRow(e)
-                            .id(e.id)
-                            .transition(change)
+                    ZStack(alignment: .top) {
+                        VStack(spacing: 0) {
+                            trustRow(e)
+                            if e.category.alerts { QuitProcessButton(model: model, event: e) }
+                        }
+                        .id(e.id)
+                        .transition(change)
                     }
                     .padding(14)
                 }
@@ -449,6 +450,58 @@ struct ActivityInspector: View {
     }
 }
 
+/// Shows only while the event's process runs.
+private struct QuitProcessButton: View {
+    let model: AppModel
+    let event: Activity
+    @State private var running: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(model: AppModel, event: Activity) {
+        self.model = model
+        self.event = event
+        _running = State(initialValue: EventProcess.runs(event))
+    }
+
+    var body: some View {
+        ZStack {
+            if running {
+                Button(action: confirm) { Text("Quit Process").frame(maxWidth: .infinity) }
+                    .modifier(GlassActionStyle(solid: true))
+                    .controlSize(.regular)
+                    .padding(.top, 10)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("honeybait.quitProcess")
+            }
+        }
+        .task {
+            while running {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                if !EventProcess.runs(event) { hide(animated: !reduceMotion && !WindowAlerts.shared.covering) }
+            }
+        }
+    }
+
+    private func confirm() {
+        Task {
+            let quit = await WindowAlerts.shared.ask(WindowAlert(
+                title: "Quit this process?", message: event.origin.name,
+                notes: ["Be sure to change your actual keys and passwords."],
+                action: "Quit", cancel: "Cancel"))
+            guard quit else { return }
+            do {
+                try EventProcess.quit(event)
+                hide(animated: false)
+            } catch { model.message = error.localizedDescription }
+        }
+    }
+    /// Animates the whole window, because the Trust card and the details move too.
+    private func hide(animated: Bool) {
+        if animated { withAnimation(LiquidMotion.surface) { running = false } }
+        else { withoutAnimation { running = false } }
+    }
+}
+
 enum TrustWording {
     static let on = "All alerts are disabled for this process.\nTurn off to resume its alerts."
     static let off = "You get an alert when this process opens a honeypot.\nTurn on to mute its alerts."
@@ -475,6 +528,7 @@ struct InspectorField: View {
     let label: String
     let value: String
     var jump: FieldJump? = nil
+    var link: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -483,11 +537,25 @@ struct InspectorField: View {
                     .font(.callout)
                     .foregroundStyle(HoneyAppearance.secondaryInk)
                 if let jump, jump.available {
-                    FieldJumpButton(jump: jump)
+                    FieldJumpButton(jump: jump) {
+                        // The click area reaches 4 pt past the glyph on every side without moving the label line.
+                        Image(systemName: "arrow.forward.circle.fill")
+                            .font(.callout)
+                            .contentShape(Rectangle().inset(by: -4))
+                    }
                 }
             }
-            SelectableText(value)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 0) {
+                SelectableText(value)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let link {
+                    let jump = FieldJump.link(link)
+                    FieldJumpButton(jump: jump) {
+                        Text("(\((link as NSString).abbreviatingWithTildeInPath))")
+                    }
+                    .copyable(link, jump: jump)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .copyable(value, jump: jump)
@@ -589,24 +657,24 @@ struct FieldJump {
     static func honeypot(_ pot: Pot, status: HoneypotPresentation.Status) -> FieldJump {
         finder(pot.path, identifier: "honeybait.revealHoneypot", available: status == .active)
     }
-    private static func finder(_ path: String, identifier: String, available: Bool) -> FieldJump {
-        FieldJump(help: "Show in Finder", identifier: identifier, available: available) {
+    static func link(_ path: String) -> FieldJump {
+        finder(path, help: "Show Link in Finder", identifier: "honeybait.revealLink", available: true)
+    }
+    private static func finder(_ path: String, help: String = "Show in Finder", identifier: String, available: Bool) -> FieldJump {
+        FieldJump(help: help, identifier: identifier, available: available) {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path, isDirectory: false)])
         }
     }
 }
 
-struct FieldJumpButton: View {
+struct FieldJumpButton<Label: View>: View {
     let jump: FieldJump
+    @ViewBuilder let label: Label
     @State private var hovering = false
 
     var body: some View {
         Button(action: jump.action) {
-            // The click area reaches 4 pt past the glyph on every side without moving the label line.
-            Image(systemName: "arrow.forward.circle.fill")
-                .font(.callout)
-                .foregroundStyle(hovering ? Color.primary : HoneyAppearance.secondaryInk)
-                .contentShape(Rectangle().inset(by: -4))
+            label.foregroundStyle(hovering ? Color.primary : HoneyAppearance.secondaryInk)
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }

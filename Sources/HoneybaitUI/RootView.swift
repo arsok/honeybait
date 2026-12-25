@@ -149,7 +149,7 @@ import HoneybaitIPC
                     ActivityInspector(model: model, showHoneypot: showHoneypot, honeypotsOpen: ready)
                         .modifier(WorkspaceVisibility(visible: workspacePage == .activity, animated: pageFades))
                     Group {
-                        if let pot = chosenPot { PotInspector(pot: pot, status: model.status(of: pot)) }
+                        if let pot = chosenPot { PotInspector(pot: pot, status: model.status(of: pot), link: model.keyLinks[pot.path]) }
                         else { ContentUnavailableView("No honeypot selected", systemImage: "doc") }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -250,7 +250,7 @@ import HoneybaitIPC
                     model.navigate(.activity)
                     model.selectActivity(event.id)
                     model.dismissWarning()
-                }, dismiss: { model.dismissWarning() })
+                }, dismiss: { model.dismissWarning() }, dismissAll: { model.dismissAllWarnings() })
                 .id(event.id)
                 .transition(.identity)
             }

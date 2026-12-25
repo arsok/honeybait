@@ -22,4 +22,15 @@ final class HoneypotStatusTests: XCTestCase {
         XCTAssertEqual(turnedOffWhilePaused.help, offHelp)
         XCTAssertNil(active.help)
     }
+    func testSSHKeysComeFirstThenTypes() {
+        // Given
+        let names = ["notes.txt", ".env.production", "wallet-passwords-backup.txt", "server-private.key", "id_work",
+                     "credentials", ".env", "wallet-keystore.backup.json", "id_ed25519", "Budget.txt"]
+        let pots = names.map { Pot(id: $0, path: "/Users/example/secrets/" + $0, paused: false) }
+        // When
+        let ordered = HoneypotPresentation.ordered(pots).map(\.name)
+        // Then
+        XCTAssertEqual(ordered, ["id_ed25519", "id_work", "server-private.key", "wallet-keystore.backup.json",
+                                 "wallet-passwords-backup.txt", ".env", ".env.production", "credentials", "Budget.txt", "notes.txt"])
+    }
 }

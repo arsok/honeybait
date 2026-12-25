@@ -43,7 +43,9 @@ struct ServiceSilence: LocalizedError {
     /// True from the first missed reply in the start window until the service replies.
     @Published private(set) var slowStart = false
     private var pauseTarget: Bool?
-    @Published var data = Snapshot() { didSet { if data.paused && !oldValue.paused { forgetWorkspace() } } }
+    @Published var data = Snapshot()
+    /// The links in ~/.ssh by honeypot path.
+    @Published private(set) var keyLinks = [String: String]()
     @Published var phase = Phase.connecting { didSet { updateMenu() } }
     @Published var background = ServiceStatus.unverified { didSet { updateMenu() } }
     @Published var notifications = NotificationStatus.unverified
@@ -73,6 +75,7 @@ struct ServiceSilence: LocalizedError {
     }
     var waitingWarnings: Int { warnings.waiting(in: alertIDs) }
     func dismissWarning() { if let id = warningEvent?.id { warnings.dismiss(id) } }
+    func dismissAllWarnings() { warnings.clear() }
     @Published var retrying = false { didSet { updateMenu() } }
     /// Holds the monitor's reason for a failure until it works, stops answering or a retry starts.
     @Published private var monitorFailure: String?
@@ -252,6 +255,7 @@ struct ServiceSilence: LocalizedError {
                 }.value
                 serviceStartDeadline = Date.now.addingTimeInterval(ConnectionMissPolicy.startWindow)
                 store = opened
+                if try await opened.globalPause() { try await opened.setPaused(false) }
                 try await opened.seedDefaults()
                 try await refresh()
                 if opensWorkspace { rechecked = Set(active.map(\.id)) }
@@ -274,6 +278,7 @@ struct ServiceSilence: LocalizedError {
     }
     func stop() {
         registrationLoop?.cancel(); loop?.cancel()
+        linkKeys(to: [])
         Task { await driver.disconnect() }
     }
     private func refreshRegistration() async {
@@ -379,6 +384,7 @@ struct ServiceSilence: LocalizedError {
                 serviceConnected = false
                 serviceStartDeadline = nil
                 serviceRemoved = true
+                linkKeys(to: [])
                 forgetWorkspace()
                 // Setup shows on the first tab: go there, even from About.
                 navigate(nil)
@@ -580,7 +586,10 @@ struct ServiceSilence: LocalizedError {
             do {
                 // Before the events, so Activity saves them with their real path.
                 var changed = false
-                if let folder = r.folder { changed = try await store.use(folder: folder) }
+                if let folder = r.folder, try await store.use(folder: folder) {
+                    linkKeys(to: [])
+                    changed = true
+                }
                 var alerts = [Activity]()
                 for event in r.events {
                     // Activity leaves out a refusal of honeybait's own check.
@@ -600,7 +609,10 @@ struct ServiceSilence: LocalizedError {
                 if !alerts.isEmpty { announce(alerts, store: store) }
                 if live && r.served == generation && registrationAtRequest == registrationEpoch && background == .granted {
                     if generation == revision && !data.paused {
-                        if verifiedRevision != generation { verifiedRevision = generation }
+                        if verifiedRevision != generation {
+                            verifiedRevision = generation
+                            linkKeys(to: active)
+                        }
                         let ids = Set(active.map(\.id))
                         if confirmed != ids { confirmed = ids }
                         if phase != .monitoring { phase = .monitoring }
@@ -628,6 +640,12 @@ struct ServiceSilence: LocalizedError {
                 pauseTarget = nil; resumeChecking = false; changingPause = false
             }
         }
+    }
+    private func linkKeys(to pots: Set<Pot>) {
+        // Without the store, the links can belong to another running copy.
+        guard store != nil else { return }
+        let links = KeyLinks.update(folder: data.folder, monitored: Set(pots.map(\.path)))
+        if keyLinks != links { keyLinks = links }
     }
     private func completeSetup() {
         hasVerifiedSetup = true
@@ -692,8 +710,7 @@ struct ServiceSilence: LocalizedError {
             await sync()
         }
     }
-    /// Newest first, so a honeypot just added is the first row.
-    var visiblePots: [Pot] { data.pots.reversed() }
+    var visiblePots: [Pot] { HoneypotPresentation.ordered(data.pots) }
     @Published var addedPot: String?
     func honeypot(for event: Activity) -> Pot? { HoneypotPresentation.honeypot(for: event, in: data.pots) }
     func status(of pot: Pot) -> HoneypotPresentation.Status {
@@ -749,6 +766,7 @@ struct ServiceSilence: LocalizedError {
                 try await store.setPaused(pausing)
                 if !pausing { phase = .connecting }
                 try await refresh()
+                if pausing { linkKeys(to: []) }
                 await sync(retry: !pausing)
             } catch {
                 if !data.paused { verifiedBeforePause = false }

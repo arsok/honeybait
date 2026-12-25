@@ -134,10 +134,10 @@ final class StoreTests: XCTestCase, @unchecked Sendable {
             let s = try await open(r)
             let files = try await s.files()
             let decoys = try await s.decoys()
-            let sqlite = try XCTUnwrap(decoys.first { $0.name.hasSuffix("sqlite") })
+            let sqlite = try XCTUnwrap(decoys.first { $0.name == "Login Data" })
             let folder = try await s.snapshot().folder
             // Then
-            XCTAssertEqual(files.count, 15); XCTAssertEqual(Set(files.map(\.name)), Set(Catalog.names))
+            XCTAssertEqual(files.count, 20); XCTAssertEqual(Set(files.map(\.name)), Set(Catalog.names))
             XCTAssertEqual(decoys.map(\.id), files.map(\.id))
             XCTAssertTrue(sqlite.contents.starts(with: Data("SQLite format 3\0".utf8)))
             XCTAssertFalse(FileManager.default.fileExists(atPath: folder))
@@ -148,7 +148,7 @@ final class StoreTests: XCTestCase, @unchecked Sendable {
         let next = try await open(r)
         let files = try await next.files()
         // Then
-        XCTAssertEqual(files.count, 14)
+        XCTAssertEqual(files.count, 19)
     }
     func testAtMostFiftyHoneypotsAreOn() async throws {
         // Given

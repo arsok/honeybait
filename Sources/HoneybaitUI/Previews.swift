@@ -95,7 +95,7 @@ import HoneybaitIPC
     AddSheet(model: AppModel(), dismiss: {})
 }
 #Preview("Unexpected access warning") {
-    UnexpectedAccessWarning(event: Snapshot.designPreview.events[0], waiting: 2, review: {}, dismiss: {})
+    UnexpectedAccessWarning(event: Snapshot.designPreview.events[0], waiting: 2, review: {}, dismiss: {}, dismissAll: {})
         .frame(width: 1000)
         .honeyWindowSurface()
 }

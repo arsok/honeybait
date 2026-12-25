@@ -22,8 +22,8 @@ final class CatalogTests: XCTestCase {
         }
         // When
         let token = UUID().uuidString
-        let first = try Catalog.content(Catalog.names[11], token: token)
-        let second = try Catalog.content(Catalog.names[11], token: token)
+        let first = try Catalog.content(Catalog.names[10], token: token)
+        let second = try Catalog.content(Catalog.names[10], token: token)
         // Then
         XCTAssertEqual(RecoveryPhrase.words.count, 2048)
         XCTAssertEqual(Set(RecoveryPhrase.words).count, 2048)
@@ -43,7 +43,7 @@ final class CatalogTests: XCTestCase {
             let bytes = try Catalog.content(name, token: token)
             // Then
             XCTAssertGreaterThan(bytes.count, 20, name)
-            if index == 13 {
+            if index == 12 {
                 XCTAssertTrue(bytes.starts(with: Data("SQLite format 3\0".utf8)))
                 continue
             }
@@ -56,10 +56,19 @@ final class CatalogTests: XCTestCase {
             case 7: XCTAssertTrue(text.hasPrefix("-----BEGIN PGP PRIVATE KEY BLOCK-----"))
             case 8: XCTAssertNotNil(text.trimmingCharacters(in: .newlines).range(of: "^0x[0-9a-f]{64}$", options: .regularExpression))
             case 9: XCTAssertNotNil((try JSONSerialization.jsonObject(with: bytes) as? [String: Any])?["crypto"])
-            case 10: XCTAssertTrue(text.contains("DB_PASSWORD="))
-            case 11: XCTAssertEqual(text.split(whereSeparator: \.isWhitespace).count, 12)
-            case 12: XCTAssertTrue(text.contains("Vault password:"))
-            case 14: XCTAssertEqual(((try JSONSerialization.jsonObject(with: bytes) as? [String: Any])?["logins"] as? [[String: Any]])?.count, 3)
+            case 10: XCTAssertEqual(text.split(whereSeparator: \.isWhitespace).count, 12)
+            case 11: XCTAssertTrue(text.contains("Vault password:"))
+            case 13: XCTAssertEqual(((try JSONSerialization.jsonObject(with: bytes) as? [String: Any])?["logins"] as? [[String: Any]])?.count, 3)
+            case 14: XCTAssertTrue(text.contains("DB_PASSWORD="))
+            case 15: XCTAssertNotNil(text.range(of: "_authToken=npm_[A-Za-z0-9]{36}\n$", options: .regularExpression))
+            case 16: XCTAssertNotNil(text.range(of: "^https://x-access-token:ghp_[A-Za-z0-9]{36}@github\\.com\n$", options: .regularExpression))
+            case 17:
+                XCTAssertNotNil(text.range(of: "aws_access_key_id = AKIA[A-Z2-7]{16}\n", options: .regularExpression))
+                XCTAssertNotNil(text.range(of: "aws_secret_access_key = [A-Za-z0-9+/]{40}\n$", options: .regularExpression))
+            case 18: XCTAssertNotNil(text.range(of: "    token: [0-9a-f]{64}\n", options: .regularExpression))
+            case 19:
+                let servers = (try JSONSerialization.jsonObject(with: bytes) as? [String: Any])?["mcpServers"] as? [String: [String: Any]]
+                XCTAssertNotNil((servers?["github"]?["env"] as? [String: String])?["GITHUB_PERSONAL_ACCESS_TOKEN"])
             default: break
             }
         }

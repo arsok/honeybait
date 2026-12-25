@@ -41,13 +41,9 @@ public struct ActivityPresentation: Equatable, Sendable {
 
 public enum EmptyActivityWording {
     public static let title = "No unexpected honeypot access"
-    public static func steps(monitored: Int) -> [String] {
-        let files = monitored == 1 ? "1 fake secret file" : "\(monitored) fake secret files"
-        let them = monitored == 1 ? "it" : "them"
-        return ["honeybait placed \(files) on this Mac;",
-                "Nothing you use should ever open \(them);",
-                "If a process does, you get an alert and see it here."]
-    }
+    public static let steps = ["honeybait placed typical fake secret files on this Mac;",
+                               "Nothing you use should ever open them;",
+                               "If a process does, you get an alert and see it here."]
     public static let test = "Test Alert"
     public static let testing = "Testing…"
 }

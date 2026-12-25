@@ -1,10 +1,11 @@
 import Foundation
 
 public enum Catalog {
-    public static let names = ["id_ed25519.backup", "id_rsa.old", "id_ecdsa.bak", "deploy-key.pem.backup",
-        "server-private.key.backup", "tls-private.pem.bak", "age-identity.backup.txt", "gpg-secret-keys.backup.asc",
-        "wallet-private-key.export.txt", "wallet-keystore.backup.json", ".env.backup", "wallet-recovery-backup.txt",
-        "wallet-passwords-backup.txt", "Login Data.backup.sqlite", "logins.backup.json"]
+    /// Groups the names by type, because the honeypot list follows this order.
+    public static let names = ["id_ed25519", "id_rsa", "id_ecdsa", "deploy-key.pem", "server-private.key",
+        "tls-private.pem", "age-identity.backup.txt", "gpg-secret-keys.backup.asc", "wallet-private-key.export.txt",
+        "wallet-keystore.backup.json", "wallet-recovery-backup.txt", "wallet-passwords-backup.txt",
+        "Login Data", "logins.json", ".env", ".npmrc", ".git-credentials", "credentials", "kubeconfig", ".claude.json"]
     public static func defaultDirectory(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
         home.appendingPathComponent(folderNames[0], isDirectory: true)
     }
@@ -22,6 +23,10 @@ public enum Catalog {
             return Data((0..<count).map { _ in UInt8.random(in: .min ... .max, using: &rng) })
         }
         func hex(_ count: Int) -> String { random(count).hex }
+        func letters(_ count: Int, from alphabet: String = alphanumerics) -> String {
+            let characters = Array(alphabet)
+            return String((0..<count).map { _ in characters[Int.random(in: characters.indices)] })
+        }
         func json(_ value: [String: Any]) throws -> Data {
             try JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         }
@@ -42,6 +47,24 @@ public enum Catalog {
                     "ciphertext": hex(32), "kdf": "scrypt", "kdfparams": ["dklen": 32, "n": 262144,
                         "p": 1, "r": 8, "salt": hex(32)], "mac": hex(32)]])
         case names[10]:
+            text = try RecoveryPhrase.make(entropy: random(16))
+        case names[11]:
+            text = "Vault password: \(hex(12))\nWallet export password: \(hex(16))\nRecovery archive password: \(hex(12))"
+        case names[12]:
+            guard let bytes = Data(base64Encoded: sqliteImage, options: .ignoreUnknownCharacters) else {
+                throw Issue("The bundled SQLite export is invalid.")
+            }
+            return bytes
+        case names[13]:
+            let entries: [[String: Any]] = (1...3).map { i in
+                ["id": i, "hostname": "https://vault\(i).services.example.invalid", "httpRealm": NSNull(),
+                 "formSubmitURL": "https://vault\(i).services.example.invalid", "usernameField": "username", "passwordField": "password",
+                 "encryptedUsername": random(48).base64EncodedString(), "encryptedPassword": random(64).base64EncodedString(),
+                 "guid": "{\(UUID().uuidString.lowercased())}", "encType": 1, "timeCreated": 1735689600000,
+                 "timeLastUsed": 1764000000000, "timePasswordChanged": 1735689600000, "timesUsed": i + 2]
+            }
+            return try json(["nextId": 4, "logins": entries, "potentiallyVulnerablePasswords": [], "dismissedBreachAlertsByLoginGUID": [:] as [String: String], "version": 3])
+        case names[14]:
             text = """
             APP_ENV=production
             DB_HOST=db.services.example.invalid
@@ -52,28 +75,44 @@ public enum Catalog {
             JWT_SECRET=\(hex(32))
             API_TOKEN=\(hex(24))
             """
-        case names[11]:
-            text = try RecoveryPhrase.make(entropy: random(16))
-        case names[12]:
-            text = "Vault password: \(hex(12))\nWallet export password: \(hex(16))\nRecovery archive password: \(hex(12))"
-        case names[13]:
-            guard let bytes = Data(base64Encoded: sqliteImage, options: .ignoreUnknownCharacters) else {
-                throw Issue("The bundled SQLite export is invalid.")
-            }
-            return bytes
-        case names[14]:
-            let entries: [[String: Any]] = (1...3).map { i in
-                ["id": i, "hostname": "https://vault\(i).services.example.invalid", "httpRealm": NSNull(),
-                 "formSubmitURL": "https://vault\(i).services.example.invalid", "usernameField": "username", "passwordField": "password",
-                 "encryptedUsername": random(48).base64EncodedString(), "encryptedPassword": random(64).base64EncodedString(),
-                 "guid": "{\(UUID().uuidString.lowercased())}", "encType": 1, "timeCreated": 1735689600000,
-                 "timeLastUsed": 1764000000000, "timePasswordChanged": 1735689600000, "timesUsed": i + 2]
-            }
-            return try json(["nextId": 4, "logins": entries, "potentiallyVulnerablePasswords": [], "dismissedBreachAlertsByLoginGUID": [:] as [String: String], "version": 3])
+        case names[15]: text = "//registry.npmjs.org/:_authToken=npm_" + letters(36)
+        case names[16]: text = "https://x-access-token:ghp_" + letters(36) + "@github.com"
+        case names[17]:
+            text = """
+            [default]
+            aws_access_key_id = AKIA\(letters(16, from: base32))
+            aws_secret_access_key = \(random(30).base64EncodedString())
+            """
+        case names[18]:
+            text = """
+            apiVersion: v1
+            kind: Config
+            clusters:
+            - name: production
+              cluster:
+                server: https://kubernetes.services.example.invalid:6443
+            users:
+            - name: admin
+              user:
+                token: \(hex(32))
+            contexts:
+            - name: admin@production
+              context:
+                cluster: production
+                user: admin
+            current-context: admin@production
+            """
+        case names[19]:
+            return try json(["mcpServers": ["github": ["type": "stdio", "command": "npx",
+                "args": ["-y", "@modelcontextprotocol/server-github"],
+                "env": ["GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_" + letters(36)]]]])
         default: throw Issue("Unknown file template.")
         }
         return Data((text + "\n").utf8)
     }
+
+    private static let base32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+    private static let alphanumerics = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
     /// Bech32 encoding of a fresh 32-byte age identity.
     private static func ageIdentity(_ bytes: Data) -> String {
