@@ -114,10 +114,7 @@ enum MenuBarGlyphImage {
         status.image = MenuItemIcon.make(current.symbol)
     }
 
-    @objc private func openApp() {
-        NSApp.activate()
-        model.raiseWindow?()
-    }
+    @objc private func openApp() { model.showWindow() }
 
     private func updateLogin() {
         if SMAppService.mainApp.status == .enabled {
@@ -181,19 +178,23 @@ enum MenuItemIcon {
 
 @MainActor enum QuitConfirmation {
     private static var asking = false
+    private static var confirmed = false
 
-    /// Answers later through reply(toApplicationShouldTerminate:), since the window draws the alert.
+    /// Cancels this quit, asks in the window and quits again after a yes.
+    /// .terminateLater would keep AppKit in a modal loop until the answer.
     static func confirm() -> NSApplication.TerminateReply {
+        if confirmed { return .terminateNow }
+        AppModel.shared.showWindow()
         guard !asking else { return .terminateCancel }
         asking = true
         Task {
             // The user chose to quit, so Quit stays the default button.
-            let quit = await WindowAlerts.shared.ask(WindowAlert(
+            confirmed = await WindowAlerts.shared.ask(WindowAlert(
                 title: "Quit honeybait?", message: "Monitoring stops until you open honeybait again.",
                 action: "Quit", cancel: "Cancel"))
             asking = false
-            NSApp.reply(toApplicationShouldTerminate: quit)
+            if confirmed { NSApp.terminate(nil) }
         }
-        return .terminateLater
+        return .terminateCancel
     }
 }

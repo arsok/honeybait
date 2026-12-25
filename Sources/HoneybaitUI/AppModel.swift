@@ -135,10 +135,12 @@ struct ServiceSilence: LocalizedError {
     var raiseWindow: (() -> Void)?
     var closeWindow: (() -> Void)?
     var closeWindowOnAppear = false
-    /// Brings the window forward, reopening it only when it is closed or minimized.
+    /// Brings the window forward and opens it if it is closed or minimized.
     func showWindow() {
-        if !NSApp.isActive { NSApp.activate() }
-        if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { raiseWindow?() }
+        raiseWindow?()
+        guard !NSApp.isActive else { return }
+        // macOS can ignore NSApp.activate() from the menu bar icon, so Launch Services brings honeybait forward.
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: NSWorkspace.OpenConfiguration())
     }
     static let shared = AppModel()
     var setupVerified: Bool {
@@ -801,7 +803,7 @@ struct ServiceSilence: LocalizedError {
             pendingShow = nil
         }
         else { pendingShow = id; if canNavigate && store != nil { message = "This event is no longer in Activity." } }
-        NSApp.activate(); raiseWindow?()
+        showWindow()
     }
     func permissions() async {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
